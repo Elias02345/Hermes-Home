@@ -32,6 +32,8 @@ jobs:
 
   server:
     runs-on: ubuntu-latest
+    env:
+      DOCKER_BUILD_RECORD_UPLOAD: "false"
     permissions:
       contents: read
       packages: write
@@ -124,7 +126,10 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          merge-multiple: true
+          name: hermes-home-setup
+      - uses: actions/download-artifact@v4
+        with:
+          name: HermesHome
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
