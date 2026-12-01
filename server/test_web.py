@@ -165,8 +165,31 @@ async def main():
         await req("POST", "/api/server", {"tts_steps": 0})
         st, _, r = await req("POST", "/api/tts", {"text": "Hallo", "voice": 1})
         check("tts", (st == 200 and r.headers["Content-Type"] == "audio/wav") or st == 503)
+        # Home Assistant
+        check("ha: login needed", (await req("POST", "/api/ha", {}, anon))[0] == 401)
+        check("ha: no token yet", (await req("GET", "/api/ha"))[1]["token"] is False)
+        check("ha: closed without a token", (await anon.get(URL + "/ha", headers={"Authorization": "Bearer "})).status == 401)
+        ha = (await req("POST", "/api/ha", {}))[1]["token"]
+        bearer = {"Authorization": f"Bearer {ha}"}
+        check("ha: wrong token", (await anon.get(URL + "/ha", headers={"Authorization": "Bearer hh_wrong"})).status == 401)
+        check("ha: token works", (await anon.get(URL + "/ha", headers=bearer)).status == 200)
+        check("ha: token opens nothing else", (await anon.get(URL + "/api/overview", headers=bearer)).status == 401)
+        ws = await anon.ws_connect(URL + "/ha", headers=bearer)
+        check("ha: hello", (await ws.receive_json(timeout=5))["type"] == "hello")
+        await ws.send_json({"type": "call", "id": 1, "device": DID, "action": "settings_set", "args": {}})
+        check("ha: no settings", "not allowed" in (await ws.receive_json(timeout=5))["result"]["error"])
+        await ws.send_json({"type": "call", "id": 2, "device": DID, "action": "announce", "args": {}})
+        m = {}
+        while m.get("type") != "result":
+            m = await ws.receive_json(timeout=5)
+        check("ha: says when Hermes is gone", "error" in m["result"], m)
+        await req("POST", "/api/ha", {"remove": True})
+        while (x := await ws.receive(timeout=5)).type is aiohttp.WSMsgType.TEXT:
+            pass
+        check("ha: removed token ends the connection", x.type is aiohttp.WSMsgType.CLOSE and x.data == 4003, x)
+        check("ha: and opens nothing", (await anon.get(URL + "/ha", headers=bearer)).status == 401)
         log = json.dumps((await req("GET", "/api/log"))[1])
-        check("log keeps no secrets or words", not any(x in log for x in (PW, SECRET, CODE, "Essen", "ABCD-EFGH")))
+        check("log keeps no secrets or words", not any(x in log for x in (PW, SECRET, ha, CODE, "Essen", "ABCD-EFGH")))
 
         async with aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True)) as other:
             await req("POST", "/api/login", {"password": PW}, other)
