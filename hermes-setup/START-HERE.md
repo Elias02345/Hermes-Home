@@ -47,7 +47,7 @@ python3 setup.py apply --bind 192.168.1.50 --server ws://192.168.1.60:8657   # s
 - **Gateway without systemd service** (Docker, or started by hand): `apply` cannot restart it and says so. Ask the user to restart the container or the process, then run `verify`.
 - **Hermes in Docker:** run `setup.py` inside the Hermes container, use `--bind 0.0.0.0`, publish port 8655 in its compose file (the user does that or agrees to it), start `server/` on the host and pass `--server ws://HOST:8657`.
 - **Server on another host:** copy `server/` there, `cp .env.example .env`, set `BIND_ADDR`, start it, and have the user copy its `.env` line `VOICE_SECRET=` into a file on the Hermes host (for example with `scp`, not through the chat). Then `apply --server ws://HOST:8657 --secret-from FILE`. A server installed with `install.sh` already has a secret.
-- **Something failed:** read the `[FEHLER]` line, fix the cause, run `apply` again. To go back: `python3 setup.py rollback`.
+- **Something failed:** read the `[ERROR]` line, fix the cause, run `apply` again. To go back: `python3 setup.py rollback`.
 
 ## Limits
 

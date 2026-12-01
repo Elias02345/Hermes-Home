@@ -51,7 +51,8 @@ check "asks for the restart" 'grep -q "sudo reboot" second.log'
 check "driver 580 for the running kernel" 'vm "modinfo -F version nvidia" | grep -q ^580'
 check "closed module (Pascal)" 'vm "modinfo -F license nvidia" | grep -qi nvidia'
 check "module is signed by Canonical" 'vm "modinfo -F signer nvidia" | grep -qi canonical'
-check "follows kernel updates" 'vm "dpkg -l" | grep -qE "ii  linux-modules-nvidia-580-server-(generic|generic-hwe-[0-9.]+) "'
+vm "dpkg -l" >dpkg.log
+check "follows kernel updates" 'grep -qE "ii  linux-modules-nvidia-580-server-generic(-hwe-[0-9.]+)? " dpkg.log'
 check "nvidia-smi and container toolkit" 'vm "command -v nvidia-smi nvidia-ctk" | wc -l | grep -q 2'
 check "runs on the CPU meanwhile" 'vm "sudo docker inspect -f {{.State.Status}} hermes-home" | grep -q running'
 check "environment is private" 'vm "sudo stat -c %a /root/hermes-home/.env" | grep -q 600'
@@ -80,6 +81,7 @@ vm "curl -fsSL http://10.0.2.2:8000/install.sh | sudo HERMES_HOME_SOURCE=http://
 check "second run works" 'grep -q "runs" third.log'
 check "secret is kept" '[[ "$(vm "sudo grep ^VOICE_SECRET= /root/hermes-home/.env")" == "$SECRET" ]]'
 check "backup exists" 'vm "sudo ls /root/hermes-home/backup" | grep -q tgz'
-check "without a card" 'vm "sudo rm /usr/local/bin/lspci; curl -fsSL http://10.0.2.2:8000/install.sh | sudo HERMES_HOME_SOURCE=http://10.0.2.2:8000 bash 2>&1" | grep -q "runs"'
+vm "sudo rm /usr/local/bin/lspci; curl -fsSL http://10.0.2.2:8000/install.sh | sudo HERMES_HOME_SOURCE=http://10.0.2.2:8000 bash 2>&1" >fourth.log || tail -30 fourth.log
+check "without a card" 'grep -q "runs" fourth.log'
 check "CPU image then" 'vm "sudo docker inspect -f {{.Config.Image}} hermes-home" | grep -q "$VERSION$"'
 exit "$FAILED"

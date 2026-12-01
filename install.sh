@@ -68,15 +68,19 @@ docker_engine() {
 
 # Ubuntu: modules built and signed by Canonical for the running kernel (work with Secure Boot), otherwise built here.
 ubuntu_driver() {
-  local open="$1" kernel flavor p packages=()
+  local open="$1" kernel flavor p follow="" packages=()
   kernel="$(uname -r)" flavor="${kernel##*-}"
   local branch="580-server$open"
   there "linux-modules-nvidia-$branch-$kernel" && packages+=("linux-modules-nvidia-$branch-$kernel")
   # The matching package that follows kernel updates.
   for p in "$flavor-hwe-${VERSION_ID}" "$flavor"; do
-    if dpkg -s "linux-image-$p" >/dev/null 2>&1 && there "linux-modules-nvidia-$branch-$p"; then packages+=("linux-modules-nvidia-$branch-$p"); break; fi
+    if dpkg -s "linux-image-$p" >/dev/null 2>&1 && there "linux-modules-nvidia-$branch-$p"; then follow="linux-modules-nvidia-$branch-$p"; break; fi
   done
+  # Virtual machines have the generic kernel without its meta package.
+  [[ -n "$follow" ]] || { there "linux-modules-nvidia-$branch-$flavor" && follow="linux-modules-nvidia-$branch-$flavor"; }
+  [[ ${#packages[@]} -gt 0 || -z "$follow" ]] || packages+=("$follow")
   if (( ${#packages[@]} )) && add "${packages[@]}" "nvidia-headless-no-dkms-$branch" nvidia-utils-580-server; then
+    if [[ -n "$follow" ]]; then add "$follow" || warn "$follow could not be installed; after a kernel update run this again"; fi
     [[ -n "$(find "/lib/modules/$kernel" -name 'nvidia.ko*' -print -quit 2>/dev/null)" ]] && return 0
     warn "no finished module for kernel $kernel yet"
   fi
