@@ -1,0 +1,27 @@
+# Hermes Home server. Everything persistent lives in ./data.
+services:
+  server:
+    image: ${IMAGE:-ghcr.io/elias02345/hermes-home}:${TAG:?set TAG in .env}
+    container_name: hermes-home
+    restart: unless-stopped
+    env_file: .env
+    # Phones on the LAN must reach this port: BIND_ADDR = LAN address of the host.
+    # Behind CloudGate or Caddy (https/wss) keep 127.0.0.1.
+    ports:
+      - "${BIND_ADDR:-127.0.0.1}:${HOST_PORT:-8657}:8657"
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${MEM_LIMIT:-3g}
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD", "python", "main.py", "health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20m
+    logging:
+      options: {max-size: "5m", max-file: "3"}

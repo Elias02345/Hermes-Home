@@ -1,0 +1,9 @@
+# Extra for host networking (cgNAT/tunnel):
+#   docker compose -f docker-compose.yml -f docker-compose.hostnet.yml up -d
+services:
+  server:
+    network_mode: host
+    ports: !reset []
+    environment:
+      LISTEN: ${BIND_ADDR:-127.0.0.1}
+      PORT: ${HOST_PORT:-8657}

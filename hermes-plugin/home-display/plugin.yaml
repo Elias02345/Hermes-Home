@@ -1,0 +1,35 @@
+name: home-display
+label: Home Display
+kind: platform
+version: 0.3.0
+description: >
+  Connects wall displays and voice assistants (Hermes Home) to Hermes Agent.
+  Devices dial in over one authenticated WebSocket, send recognized speech with the speaker's
+  identity and receive streamed answers and device tool calls.
+author: Elias Kanakidis
+provides_tools:
+  - home_devices
+  - home_device_call
+provides_hooks:
+  - pre_tool_call
+optional_env:
+  - name: HOMEDISPLAY_HOST
+    description: "Bind address (default 127.0.0.1; put a TLS reverse proxy in front)"
+    prompt: "Bind address"
+    password: false
+  - name: HOMEDISPLAY_PORT
+    description: "WebSocket port (default 8655)"
+    prompt: "Port"
+    password: false
+  - name: HOMEDISPLAY_VOICE_URL
+    description: "Hermes Home server (web UI and speech), e.g. :8657 (same host as Hermes), ws://192.168.1.50:8657 or wss://…"
+    prompt: "Hermes Home server"
+    password: false
+  - name: HOMEDISPLAY_VOICE_SECRET
+    description: "Secret shared with the Hermes Home server (VOICE_SECRET there)"
+    prompt: "Server secret"
+    password: true
+  - name: HOMEDISPLAY_HOME_CHANNEL
+    description: "Device id that receives cron results and announcements"
+    prompt: "Default device"
+    password: false
