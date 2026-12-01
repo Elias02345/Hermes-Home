@@ -73,6 +73,18 @@ class NotificationHub : NotificationListenerService() {
             m?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART) ?: m?.getBitmap(MediaMetadata.METADATA_KEY_ART))
     }
 
+    /** Position now and length, in milliseconds. */
+    fun position(): Pair<Long, Long> {
+        val c = current() ?: return 0L to 0L
+        val s = c.playbackState
+        val moved = if (s?.state == PlaybackState.STATE_PLAYING) ((android.os.SystemClock.elapsedRealtime() - s.lastPositionUpdateTime) * s.playbackSpeed).toLong() else 0L
+        return maxOf(0L, (s?.position ?: 0L) + moved) to (c.metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L)
+    }
+
+    fun session(pkg: String): MediaController? = sessions.firstOrNull { it.packageName == pkg }
+
+    fun seek(ms: Long): Boolean { val c = current() ?: return false; c.transportControls.seekTo(ms); return true }
+
     fun media(action: String, query: String = "", pkg: String = ""): Boolean {
         val c = (if (pkg.isNotEmpty()) sessions.firstOrNull { it.packageName == pkg } else null) ?: current() ?: return false
         val t = c.transportControls

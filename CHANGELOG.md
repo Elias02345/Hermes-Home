@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.0 – 2026-12-01
+
+- **Home Assistant:** every display is a device with speaker (media player, announcements above the music), sensors, switches, buttons and actions; integration for HACS, access with a token of its own from the web UI
+- **Drawings to touch:** sliders, switches, fields and buttons that control Home Assistant or the display within declared limits; live values; built-in look, rings, lines and bars
+- **Hints and small pleasures** that wait until somebody looks, with a switch in the app and the web UI
+- **Amazon Music** with the account of the app: songs, albums, artists and playlists by name
+- **Operating apps:** several steps in one call, tapping by text, scrolling to a text, waiting; a fresh look at apps that change pages silently
+- Skills for drawing, hints, operating apps and music
+- **One line for Ubuntu Server 26.04** with an NVIDIA card: driver as signed modules, the server falls back to the CPU instead of not starting, `doctor.sh` with `--repair`, backups before updates
+
+Coming from 0.4.0: pull the new image, run `setup.py apply` of the new package, update the app.
+
 ## 0.4.0 – 2026-12-01
 
 - The server is the center between displays and Hermes: displays need only its address, Hermes opens no port

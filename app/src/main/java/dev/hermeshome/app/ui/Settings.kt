@@ -369,6 +369,7 @@ fun Settings(link: Pair<String, String>?, onLinkUsed: () -> Unit, onBack: () -> 
                 RowSlider("Tempo", p.ttsSpeed, 0.8f, 1.4f, { "%.2f".format(it) }) { p.ttsSpeed = it }
                 RowSlider("Lautstärke der Stimme", p.ttsVolume.toFloat(), 10f, 100f, { "${it.toInt()} %" }) { p.ttsVolume = it.toInt() }
                 RowSwitch("Signaltöne", p.chimes) { p.chimes = it }
+                RowSwitch("Hinweise und kleine Freuden", p.hints, "Hermes darf von sich aus etwas zeigen, wenn jemand da ist. Nie nachts, nie laut.") { p.hints = it }
                 Pill("Probe hören", { demo() })
             }
             Group("Display", "display") {

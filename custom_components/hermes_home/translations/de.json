@@ -1,0 +1,292 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Hermes Home",
+        "description": "Den Token in der Weboberfläche des Hermes-Home-Servers unter Konto → Home Assistant erzeugen.",
+        "data": {
+          "url": "Adresse des Servers",
+          "token": "Token"
+        },
+        "data_description": {
+          "url": "Zum Beispiel 192.168.1.10:8657",
+          "token": "Beginnt mit hh_"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Hermes Home",
+        "description": "Der Token gilt nicht mehr. In der Weboberfläche des Servers einen neuen erzeugen.",
+        "data": {
+          "token": "Token"
+        },
+        "data_description": {
+          "token": "Beginnt mit hh_"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Der Server antwortet nicht.",
+      "invalid_auth": "Der Token ist falsch."
+    },
+    "abort": {
+      "already_configured": "Dieser Server ist schon eingerichtet.",
+      "reauth_successful": "Wieder verbunden."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "voice": {
+        "name": "Sprache",
+        "state": {
+          "off": "Aus",
+          "loading": "Lädt",
+          "idle": "Wartet",
+          "listening": "Hört zu",
+          "thinking": "Denkt nach",
+          "speaking": "Spricht"
+        }
+      },
+      "battery_temperature": {
+        "name": "Akkutemperatur"
+      },
+      "screen": {
+        "name": "Bildschirm",
+        "state": {
+          "active": "In Benutzung",
+          "ambient": "Ruheanzeige",
+          "night": "Nacht",
+          "black": "Schwarz"
+        }
+      },
+      "app": {
+        "name": "App im Vordergrund"
+      },
+      "timers": {
+        "name": "Timer"
+      },
+      "next_timer": {
+        "name": "Nächster Timer"
+      },
+      "app_version": {
+        "name": "App-Version"
+      }
+    },
+    "binary_sensor": {
+      "microphone": {
+        "name": "Mikrofon"
+      },
+      "ringing": {
+        "name": "Klingelt"
+      },
+      "voice_server": {
+        "name": "Sprachserver"
+      },
+      "online": {
+        "name": "Verbunden"
+      }
+    },
+    "switch": {
+      "torch": {
+        "name": "Taschenlampe"
+      },
+      "do_not_disturb": {
+        "name": "Nicht stören"
+      },
+      "bluetooth": {
+        "name": "Bluetooth"
+      }
+    },
+    "button": {
+      "dashboard": {
+        "name": "Startseite"
+      },
+      "screen_off": {
+        "name": "Bildschirm aus"
+      },
+      "clear": {
+        "name": "Anzeige leeren"
+      },
+      "cancel_timers": {
+        "name": "Timer löschen"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Helligkeit"
+      }
+    },
+    "notify": {
+      "announcement": {
+        "name": "Durchsage"
+      }
+    }
+  },
+  "services": {
+    "announce": {
+      "name": "Durchsage",
+      "description": "Spricht einen Text mit der Stimme des Displays.",
+      "fields": {
+        "device_id": {
+          "name": "Display",
+          "description": "Display."
+        },
+        "text": {
+          "name": "Text",
+          "description": "Text."
+        }
+      }
+    },
+    "show": {
+      "name": "Anzeigen",
+      "description": "Zeigt Text, eine Liste, ein Bild oder eine Seite.",
+      "fields": {
+        "device_id": {
+          "name": "Display",
+          "description": "Display."
+        },
+        "title": {
+          "name": "Titel",
+          "description": "Titel."
+        },
+        "text": {
+          "name": "Text",
+          "description": "Text."
+        },
+        "items": {
+          "name": "Liste",
+          "description": "Liste."
+        },
+        "image": {
+          "name": "Bildadresse",
+          "description": "Bildadresse."
+        },
+        "url": {
+          "name": "Adresse",
+          "description": "Adresse."
+        },
+        "seconds": {
+          "name": "Sekunden",
+          "description": "Sekunden."
+        }
+      }
+    },
+    "draw": {
+      "name": "Zeichnen",
+      "description": "Zeigt eigenes HTML, CSS und JavaScript in einer Box. Ohne Netzwerk darin.",
+      "fields": {
+        "device_id": {
+          "name": "Display",
+          "description": "Display."
+        },
+        "html": {
+          "name": "HTML",
+          "description": "HTML."
+        },
+        "title": {
+          "name": "Titel",
+          "description": "Titel."
+        },
+        "width": {
+          "name": "Breite (bis 100 Prozent, darüber Pixel)",
+          "description": "Breite (bis 100 Prozent, darüber Pixel)."
+        },
+        "height": {
+          "name": "Höhe (bis 100 Prozent, darüber Pixel)",
+          "description": "Höhe (bis 100 Prozent, darüber Pixel)."
+        },
+        "seconds": {
+          "name": "Sekunden",
+          "description": "Sekunden."
+        }
+      }
+    },
+    "clear": {
+      "name": "Leeren",
+      "description": "Entfernt, was angezeigt wird.",
+      "fields": {
+        "device_id": {
+          "name": "Display",
+          "description": "Display."
+        }
+      }
+    },
+    "timer": {
+      "name": "Timer stellen",
+      "description": "Startet einen Timer auf dem Display.",
+      "fields": {
+        "device_id": {
+          "name": "Display",
+          "description": "Display."
+        },
+        "seconds": {
+          "name": "Sekunden",
+          "description": "Sekunden."
+        },
+        "label": {
+          "name": "Name",
+          "description": "Name."
+        }
+      }
+    },
+    "cancel_timer": {
+      "name": "Timer löschen",
+      "description": "Löscht Timer, ohne Namen alle.",
+      "fields": {
+        "device_id": {
+          "name": "Display",
+          "description": "Display."
+        },
+        "label": {
+          "name": "Name",
+          "description": "Name."
+        }
+      }
+    },
+    "open_app": {
+      "name": "App öffnen",
+      "description": "Öffnet eine installierte App.",
+      "fields": {
+        "device_id": {
+          "name": "Display",
+          "description": "Display."
+        },
+        "app": {
+          "name": "App",
+          "description": "App."
+        }
+      }
+    },
+    "open_url": {
+      "name": "Adresse öffnen",
+      "description": "Öffnet eine Webadresse auf dem Display.",
+      "fields": {
+        "device_id": {
+          "name": "Display",
+          "description": "Display."
+        },
+        "url": {
+          "name": "Adresse",
+          "description": "Adresse."
+        }
+      }
+    },
+    "search_media": {
+      "name": "Suchen und abspielen",
+      "description": "Lässt eine Musik-App auf dem Display suchen und abspielen.",
+      "fields": {
+        "device_id": {
+          "name": "Display",
+          "description": "Display."
+        },
+        "query": {
+          "name": "Suchen nach",
+          "description": "Suchen nach."
+        },
+        "app": {
+          "name": "App",
+          "description": "App."
+        }
+      }
+    }
+  }
+}

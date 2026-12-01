@@ -1,0 +1,99 @@
+{
+  "entity": {
+    "sensor": {
+      "voice": {
+        "default": "mdi:account-voice"
+      },
+      "screen": {
+        "default": "mdi:tablet"
+      },
+      "app": {
+        "default": "mdi:application"
+      },
+      "timers": {
+        "default": "mdi:timer"
+      },
+      "app_version": {
+        "default": "mdi:information-outline"
+      }
+    },
+    "binary_sensor": {
+      "microphone": {
+        "default": "mdi:microphone-off",
+        "state": {
+          "on": "mdi:microphone"
+        }
+      },
+      "ringing": {
+        "default": "mdi:bell-outline",
+        "state": {
+          "on": "mdi:bell-ring"
+        }
+      }
+    },
+    "switch": {
+      "torch": {
+        "default": "mdi:flashlight"
+      },
+      "do_not_disturb": {
+        "default": "mdi:minus-circle"
+      },
+      "bluetooth": {
+        "default": "mdi:bluetooth"
+      }
+    },
+    "button": {
+      "dashboard": {
+        "default": "mdi:view-dashboard"
+      },
+      "screen_off": {
+        "default": "mdi:monitor-off"
+      },
+      "clear": {
+        "default": "mdi:eraser"
+      },
+      "cancel_timers": {
+        "default": "mdi:timer-off"
+      }
+    },
+    "number": {
+      "brightness": {
+        "default": "mdi:brightness-6"
+      }
+    },
+    "notify": {
+      "announcement": {
+        "default": "mdi:bullhorn"
+      }
+    }
+  },
+  "services": {
+    "announce": {
+      "service": "mdi:bullhorn"
+    },
+    "show": {
+      "service": "mdi:card-text"
+    },
+    "draw": {
+      "service": "mdi:draw"
+    },
+    "clear": {
+      "service": "mdi:eraser"
+    },
+    "timer": {
+      "service": "mdi:timer"
+    },
+    "cancel_timer": {
+      "service": "mdi:timer-off"
+    },
+    "open_app": {
+      "service": "mdi:application"
+    },
+    "open_url": {
+      "service": "mdi:web"
+    },
+    "search_media": {
+      "service": "mdi:magnify"
+    }
+  }
+}

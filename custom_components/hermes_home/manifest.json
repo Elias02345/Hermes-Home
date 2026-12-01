@@ -1,0 +1,13 @@
+{
+  "domain": "hermes_home",
+  "name": "Hermes Home",
+  "codeowners": ["@Elias02345"],
+  "config_flow": true,
+  "dependencies": ["media_source"],
+  "documentation": "https://github.com/Elias02345/Hermes-Home/blob/main/docs/HOME-ASSISTANT.md",
+  "integration_type": "hub",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/Elias02345/Hermes-Home/issues",
+  "requirements": [],
+  "version": "0.5.0"
+}

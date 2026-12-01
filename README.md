@@ -5,7 +5,10 @@ Turns old Android phones into voice assistants and smart displays for [Hermes Ag
 - **One conversation everywhere:** what you say to a display continues your Telegram (or other) chat with Hermes, and the other way round
 - **Wake words:** Hermes, Jarvis, Computer, Echo, Nova and more, your own words, with or without "hey"
 - **Hermes by voice:** "switch the model to codex", "new conversation"; the agent does it, nobody types commands
-- **Draws what you ask for:** temperatures of the flat, a comparison, a plan: the agent writes HTML, CSS and JavaScript into a box on the display
+- **Draws what you ask for:** temperatures of the flat, a comparison, a plan, with sliders and buttons to go on by touch; hints and small pleasures when somebody is there
+- **Home Assistant:** every display is a speaker with sensors, switches and actions ([docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md))
+- **Music:** Amazon Music with your account, radio and streams, other apps
+- **Hands on the phone:** the agent operates any app, with rights per person
 - **Control center:** displays, people, settings, announcements, app updates, graphics card, all in the web UI
 - **Languages:** German, English, French, Spanish for the wake word; more for speech on the server
 
@@ -14,6 +17,7 @@ Turns old Android phones into voice assistants and smart displays for [Hermes Ag
 | **App** (`app/`) | Wake word, conversation, dashboard, ambient clock, overlay, device control. Android 12+, arm64, root optional |
 | **Server** (`server/`) | The center between displays and Hermes: web UI, recognition and speech (CPU or NVIDIA), app updates. Docker, or a VM / bare metal with `install.sh`, Proxmox with `proxmox-vm.sh` |
 | **Plugin** (`hermes-plugin/`) | Connects the displays to Hermes: pairing, streaming, tools, MCP, rights per person |
+| **Integration** (`custom_components/`) | The displays in Home Assistant, for HACS |
 | **Setup package** (`hermes-setup/`) | A ZIP with which an existing Hermes sets everything up itself |
 
 ```
@@ -24,6 +28,14 @@ phones ──(one address: text, tools, audio, updates)──► Hermes Home ser
 ```
 
 ## Start
+
+On an Ubuntu Server (26.04, 24.04) or Debian, with or without an NVIDIA card:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Elias02345/Hermes-Home/main/install.sh | sudo bash
+```
+
+It prints the address of the web UI, the setup code and the command that connects your Hermes. Details and Proxmox: [docs/SERVER.md](docs/SERVER.md). Or let your Hermes do everything:
 
 1. Download `hermes-home-setup.zip` from [Releases](https://github.com/Elias02345/Hermes-Home/releases), give it to your Hermes and say: *"Set up Hermes Home from this package. Read START-HERE.md first."* Or run it yourself:
    ```bash

@@ -72,6 +72,11 @@ object DisplayControl : SensorEventListener {
         val busy = phase == Phase.LISTENING || phase == Phase.THINKING || phase == Phase.SPEAKING || Timers.ringing.value != null || Hub.agentBusy.value != null || Hub.card.value != null || Hub.drawing.value != null || Hub.approval.value != null
         val s = forced?.takeUnless { phase == Phase.LISTENING } ?: decide(now, Hub.lastActivity, dark, busy)
         if (Hub.screen.value != s) Hub.screen.value = s
+        Hub.gentle?.let { (d, until) ->
+            if (now > until) Hub.gentle = null
+            // Somebody is here and nothing else is going on.
+            else if (s == Screen.ACTIVE && !busy && Hub.appInFront.value && now - Hub.lastActivity in 1200..20_000) { Hub.gentle = null; Hub.drawing.value = d }
+        }
 
         // Another app is in front: come back once nobody uses it.
         if (!Hub.appInFront.value && !busy) {

@@ -73,6 +73,8 @@ object Prefs {
     var wakeThreshold by f(0.5f)
     var textWake by b(true)
     private var wakePhrase by s("hey hermes") // before 0.4: one phrase
+    var musicApp by s() // e.g. "amazon music"; empty = the agent decides
+    var hints by b(true) // the agent may show hints and small pleasures by itself
     var wakeWords by s("hermes")
     var wakeBare by b(true) // the name alone is enough at the start of a sentence
     var bigStt by b(true)

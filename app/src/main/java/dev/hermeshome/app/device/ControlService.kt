@@ -28,7 +28,10 @@ class ControlService : AccessibilityService() {
     override fun onDestroy() { instance = null; super.onDestroy() }
     override fun onInterrupt() {}
 
+    @Volatile private var lastChange = 0L
+
     override fun onAccessibilityEvent(e: AccessibilityEvent) {
+        lastChange = android.os.SystemClock.uptimeMillis()
         if (e.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val p = e.packageName?.toString().orEmpty()
             if (p.isNotEmpty() && p != "com.android.systemui" && !p.contains("inputmethod")) {
@@ -41,8 +44,10 @@ class ControlService : AccessibilityService() {
     private fun blocked() = Prefs.blockedApps.split(',').map { it.trim() }.any { it.isNotEmpty() && it == frontPackage }
 
     /** Numbered, compact description of everything visible and useful. */
-    @Synchronized fun tree(): JSONObject {
+    @Synchronized fun tree(find: String = ""): JSONObject {
         nodes.clear()
+        // Some apps change pages without telling; the cache then still shows the old one.
+        if (android.os.Build.VERSION.SDK_INT >= 33) clearCache()
         val dm = resources.displayMetrics
         val out = JSONArray()
         if (blocked()) return JSONObject().put("app", frontPackage).put("error", "Diese App ist für den Agenten gesperrt.")
@@ -61,7 +66,8 @@ class ControlService : AccessibilityService() {
                     val f = listOfNotNull("tap".takeIf { n.isClickable }, "edit".takeIf { n.isEditable }, "scroll".takeIf { n.isScrollable },
                         (if (n.isChecked) "on" else "off").takeIf { n.isCheckable }, "selected".takeIf { n.isSelected })
                     if (f.isNotEmpty()) o.put("can", f.joinToString(","))
-                    out.put(o)
+                    // With a search only the hits are returned; the numbers stay valid.
+                    if (find.isEmpty() || text.contains(find, true) || desc.contains(find, true)) out.put(o)
                 }
             }
             for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
@@ -110,12 +116,54 @@ class ControlService : AccessibilityService() {
 
     private fun node(n: Int) = synchronized(this) { nodes.getOrNull(n - 1) }
 
+    /** Number of the element that fits a text best: the whole text first, then its beginning, then any part; tappable before not. */
+    @Synchronized fun find(text: String, editable: Boolean = false): Int? {
+        tree()
+        val q = text.trim().lowercase()
+        return nodes.withIndex().mapNotNull { (i, p) ->
+            val n = p.first
+            if (editable && !n.isEditable) return@mapNotNull null
+            val words = listOfNotNull(n.text?.toString(), n.contentDescription?.toString(), n.hintText?.toString()).map { it.trim().lowercase() }
+            val s = when { words.any { it == q } -> 0; words.any { it.startsWith(q) } -> 2; words.any { q in it } -> 4; else -> return@mapNotNull null }
+            (i + 1) to s + (if (n.isClickable || n.isEditable) 0 else 1)
+        }.minByOrNull { it.second }?.first
+    }
+
+    /** Descriptions of everything visible with their numbers, for recipes that know an app. */
+    @Synchronized fun described(): List<Pair<Int, String>> {
+        tree()
+        return nodes.withIndex().mapNotNull { (i, p) -> p.first.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { (i + 1) to it } }
+    }
+
+    suspend fun await(text: String, seconds: Int): Boolean {
+        val end = android.os.SystemClock.uptimeMillis() + seconds.coerceIn(1, 15) * 1000
+        while (android.os.SystemClock.uptimeMillis() < end) { if (find(text) != null) return true; delay(300) }
+        return false
+    }
+
+    /** Scrolls until a text is visible. */
+    suspend fun scrollTo(text: String, dir: String): Boolean {
+        repeat(12) {
+            if (find(text) != null) return true
+            val before = synchronized(this) { nodes.map { it.first.text?.toString() to it.second } }
+            if (!swipe(dir)) return false
+            settle()
+            tree()
+            if (synchronized(this) { nodes.map { it.first.text?.toString() to it.second } } == before) return false
+        }
+        return false
+    }
+
+    suspend fun drag(x1: Int, y1: Int, x2: Int, y2: Int): Boolean = gesture(Path().apply { moveTo(x1.toFloat(), y1.toFloat()); lineTo(x2.toFloat(), y2.toFloat()) }, 600)
+
     suspend fun tap(n: Int?, x: Int?, y: Int?, long: Boolean): Boolean {
         if (locked()) return false
         val t = n?.let { node(it) }
         if (t != null && !long) {
             var c: AccessibilityNodeInfo? = t.first
-            while (c != null && !c.isClickable) c = c.parent
+            // Some apps put the touch area next to the text instead of around it.
+            if (c?.isClickable == false) synchronized(this) { nodes.firstOrNull { it.first.isClickable && it.second == t.second }?.first }?.let { c = it }
+            while (c != null && c?.isClickable == false) c = c?.parent
             if (c?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return true
         }
         val px = t?.second?.centerX() ?: x ?: return false
@@ -157,7 +205,15 @@ class ControlService : AccessibilityService() {
     }
 
     /** Waits until the window stops changing so the next look is not outdated. */
-    suspend fun settle() { delay(700) }
+    suspend fun settle() {
+        val start = android.os.SystemClock.uptimeMillis()
+        delay(200)
+        while (true) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastChange > 260 || now - start > 1600) return
+            delay(60)
+        }
+    }
 
     companion object { @Volatile var instance: ControlService? = null; private set }
 }

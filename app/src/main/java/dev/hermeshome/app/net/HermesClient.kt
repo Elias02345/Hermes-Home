@@ -110,6 +110,10 @@ object HermesClient {
     /** Asks for a fresh voice server ticket; the answer arrives as "voice". */
     fun askTicket(): Boolean = online() && send(JSONObject().put("type", "ticket"))
 
+    /** A touched control of a drawing; the plugin knows what it may do. */
+    fun control(id: Int, name: String, value: Any?): Boolean = online() && send(JSONObject().put("type", "control").put("id", id).put("name", name).put("value", value ?: JSONObject.NULL))
+    fun drawingClosed() { if (online()) send(JSONObject().put("type", "drawing_closed")) }
+
     fun stop(speaker: Speaker) = send(JSONObject().put("type", "stop").put("speaker", speaker.json()))
 
     fun approve(yes: Boolean) {
@@ -160,6 +164,8 @@ object HermesClient {
                 "state" -> listener?.onState(m.getString("state"), m.optString("outcome"))
                 "renamed" -> { Prefs.deviceName = m.optString("name"); Prefs.room = m.optString("room") }
                 "voice" -> VoiceServer.offer(m.optString("url"), m.optString("ticket"))
+                "control_result" -> dev.hermeshome.app.ui.Canvas.answer(m.optInt("id"), m.optJSONObject("result") ?: JSONObject())
+                "values" -> dev.hermeshome.app.ui.Canvas.values(m.optJSONObject("values") ?: JSONObject())
                 "step" -> listener?.onStep(m.optString("text"))
                 "notice" -> Hub.note("Hermes: " + m.optString("text").take(160).lines().joinToString(" "))
                 "approval" -> {

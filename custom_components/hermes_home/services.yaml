@@ -1,0 +1,48 @@
+announce:
+  fields:
+    device_id: &device
+      required: true
+      selector: {device: {multiple: true, filter: [{integration: hermes_home}]}}
+    text: {required: true, selector: {text: {multiline: true}}}
+show:
+  fields:
+    device_id: *device
+    title: {selector: {text: {}}}
+    text: {selector: {text: {multiline: true}}}
+    items: {selector: {object: {}}}
+    image: {selector: {text: {}}}
+    url: {selector: {text: {}}}
+    seconds: &seconds {selector: {number: {min: 5, max: 7200, mode: box, unit_of_measurement: s}}}
+draw:
+  fields:
+    device_id: *device
+    html: {required: true, selector: {template: {}}}
+    title: {selector: {text: {}}}
+    width: &size {selector: {number: {min: 20, max: 4000, mode: box}}}
+    height: *size
+    seconds: *seconds
+clear:
+  fields:
+    device_id: *device
+timer:
+  fields:
+    device_id: *device
+    seconds: {required: true, selector: {number: {min: 1, max: 86400, mode: box, unit_of_measurement: s}}}
+    label: {selector: {text: {}}}
+cancel_timer:
+  fields:
+    device_id: *device
+    label: {selector: {text: {}}}
+open_app:
+  fields:
+    device_id: *device
+    app: {required: true, selector: {text: {}}}
+open_url:
+  fields:
+    device_id: *device
+    url: {required: true, selector: {text: {}}}
+search_media:
+  fields:
+    device_id: *device
+    query: {required: true, selector: {text: {}}}
+    app: {selector: {text: {}}}

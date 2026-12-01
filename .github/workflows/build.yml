@@ -22,14 +22,38 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -W error -m compileall -q hermes-plugin hermes-setup server
+      - run: python -W error -m compileall -q custom_components && python -m unittest -q tests/test_controls.py
       - run: cmp server/models.json app/src/main/assets/models.json
       - run: node --check server/static/app.js
-      - run: shellcheck -S warning install.sh proxmox-vm.sh
+      - run: shellcheck -S warning install.sh proxmox-vm.sh server/start.sh server/doctor.sh tests/vm/run.sh
       - run: python hermes-setup/build.py hermes-home-setup.zip
       - uses: actions/upload-artifact@v4
         with:
           name: hermes-home-setup
           path: hermes-home-setup.zip
+
+  installer:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [resolute, noble]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils >/dev/null && sudo chmod 666 /dev/kvm
+      - run: docker build -q -t hermes-home:test --build-arg APP_VERSION=test server && docker save hermes-home:test -o "$RUNNER_TEMP/image.tar"
+      - run: bash tests/vm/run.sh ${{ matrix.release }} "$RUNNER_TEMP/image.tar"
+
+  homeassistant:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install -q pytest-homeassistant-custom-component && pytest -q -p no:cacheprovider
 
   server:
     runs-on: ubuntu-latest

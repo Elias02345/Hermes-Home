@@ -33,7 +33,9 @@ class Actions(private val ctx: Context) {
     private val am = ctx.getSystemService(AudioManager::class.java)
     @Volatile private var paused = false
     @Volatile private var aborted = false
-    private var stream: MediaPlayer? = null
+    @Volatile private var stream: MediaPlayer? = null
+    @Volatile private var streamTitle = ""
+    @Volatile private var torchOn = false
     @Volatile private var lastAction = 0L
 
     init {
@@ -41,10 +43,10 @@ class Actions(private val ctx: Context) {
         Hub.scope.launch { while (true) { delay(5000); if (Hub.agentBusy.value != null && System.currentTimeMillis() - lastAction > 30_000) agentTurnEnded() } }
     }
 
-    private val control = setOf("ui_look", "ui_screenshot", "ui_tap", "ui_swipe", "ui_type", "ui_key")
+    private val control = setOf("ui_look", "ui_screenshot", "ui_tap", "ui_swipe", "ui_scroll", "ui_wait", "ui_drag", "ui_type", "ui_key", "ui_do")
 
     fun names() = listOf("status", "volume_set", "brightness_set", "screen_show", "screen_draw", "screen_run", "screen_clear", "screen_off", "announce", "timer_set", "timer_cancel", "timer_list", "alarm_set",
-        "media_play", "media_pause", "media_next", "media_previous", "media_search", "play_url", "play_stop", "apps_list", "app_open", "url_open", "home",
+        "media_play", "media_pause", "media_next", "media_previous", "media_seek", "media_search", "media_browse", "media_play_id", "play_url", "play_stop", "apps_list", "app_open", "url_open", "home",
         "notifications_list", "notification_dismiss", "bluetooth_list", "bluetooth_set", "bluetooth_connect", "wifi_set", "torch_set", "dnd_set", "reboot", "settings_get", "settings_set", "app_update") + control
 
     /** The human always wins: while somebody speaks, the agent's hands rest. */
@@ -60,7 +62,7 @@ class Actions(private val ctx: Context) {
         if (name in control) {
             // The agent must never approve its own requests or change its own limits.
             if (Hub.approval.value != null) return err("Es wartet eine Freigabe. Nur der Nutzer darf sie am Gerät beantworten.")
-            if (Hub.appInFront.value && name != "ui_screenshot" && name != "ui_look") return err("Das Dashboard darf der Agent nicht bedienen. Zuerst mit app_open eine App öffnen.")
+            if (Hub.appInFront.value && name != "ui_screenshot" && name != "ui_look" && name != "ui_do") return err("Das Dashboard darf der Agent nicht bedienen. Zuerst mit app_open eine App öffnen.")
             if (!Prefs.agentControl) return err("Gerätesteuerung ist in den Einstellungen ausgeschaltet.")
             if (aborted) return err("Vom Nutzer abgebrochen.")
             var waited = 0
@@ -84,8 +86,11 @@ class Actions(private val ctx: Context) {
             "timer_list" -> ok("timers" to JSONArray(Timers.list.value.map { JSONObject().put("kind", it.kind).put("label", it.label).put("seconds_left", (it.at - System.currentTimeMillis()) / 1000) }))
             "alarm_set" -> ok("at" to java.util.Date(Timers.alarm(a.getInt("hour"), a.optInt("minute", 0), a.optBoolean("tomorrow"), a.optString("label"))).toString())
             "media_play", "media_pause", "media_next", "media_previous" -> if (media(name.removePrefix("media_"))) ok() else err("Kein Player aktiv.")
-            "media_search" -> search(a.getString("query"), a.optString("app"))
-            "play_url" -> playUrl(a.getString("url"))
+            "media_browse" -> musicApp(a)?.let { music.browse(it, a.optString("id")) } ?: err("Name an installed music app.")
+            "media_play_id" -> musicApp(a)?.let { music.play(it, a.getString("id")) } ?: err("Name an installed music app.")
+            "media_search" -> search(a.getString("query"), a.optString("app"), a.optString("kind"))
+            "media_seek" -> if (seek(a.getLong("seconds") * 1000)) ok() else err("Kein Player aktiv.")
+            "play_url" -> if (a.optBoolean("announce")) announceUrl(a.getString("url")) else playUrl(a.getString("url"), a.optString("title"))
             "play_stop" -> { playStop(); ok() }
             "apps_list" -> ok("apps" to JSONArray(apps().map { JSONObject().put("name", it.second).put("package", it.first) }))
             "app_open" -> openApp(a.getString("app"))
@@ -118,6 +123,9 @@ class Actions(private val ctx: Context) {
             "android" to Build.VERSION.RELEASE, "playing" to Hub.nowPlaying.value?.let { "${it.title} – ${it.artist}" },
             "brightness" to (Prefs.brightness * 100).toInt(), "millivolt" to b.millivolt, "charging" to b.charging, "charge_info" to Charger.info,
             "app_version" to dev.hermeshome.app.BuildConfig.VERSION_NAME, "mic" to Prefs.micEnabled, "voice_server" to dev.hermeshome.app.net.VoiceServer.online(),
+            "media" to mediaState(), "torch" to torchOn, "dnd" to dndOn(), "bluetooth" to runCatching { ctx.getSystemService(BluetoothManager::class.java).adapter?.isEnabled }.getOrNull(),
+            "phase" to Hub.voice.value.phase.name.lowercase(), "ringing" to (Timers.ringing.value != null), "timers" to Timers.list.value.size,
+            "next_timer" to Timers.list.value.minOfOrNull { it.at }?.let { it / 1000 },
             "uptime" to android.os.SystemClock.elapsedRealtime() / 1000, "update" to Updater.state,
             "busy" to (Hub.voice.value.phase.let { it == dev.hermeshome.app.core.Phase.LISTENING || it == dev.hermeshome.app.core.Phase.THINKING || it == dev.hermeshome.app.core.Phase.SPEAKING } || Timers.ringing.value != null || Hub.nowPlaying.value?.playing == true || Hub.agentBusy.value != null))
     }
@@ -145,7 +153,13 @@ class Actions(private val ctx: Context) {
         val old = Hub.drawing.value
         val same = if (a.has("width") || a.has("height")) null else old
         val d = dev.hermeshome.app.core.Drawing(a.optString("title").take(80), html, same?.width ?: a.optInt("width", 100).coerceIn(20, 4000),
-            same?.height ?: a.optInt("height", 70).coerceIn(15, 4000), a.optInt("seconds", 45).coerceIn(5, 7200), same?.placed ?: Any())
+            same?.height ?: a.optInt("height", 70).coerceIn(15, 4000), a.optInt("seconds", 45).coerceIn(5, 7200), same?.placed ?: Any(), a.optBoolean("interactive"))
+        if (a.optBoolean("gentle")) {
+            // A hint or a greeting: never lights up a dark room and never interrupts.
+            if (!Prefs.hints) return err("The user does not want hints on this display.")
+            val quiet = Hub.screen.value != Screen.ACTIVE || Hub.drawing.value != null || Hub.card.value != null || !Hub.appInFront.value || Hub.voice.value.phase != dev.hermeshome.app.core.Phase.IDLE
+            if (quiet) { Hub.gentle = d to System.currentTimeMillis() + a.optInt("hours", 4).coerceIn(1, 24) * 3_600_000L; return ok("queued" to true, "note" to "Shown as soon as somebody uses the display.") }
+        }
         Hub.poke()
         if (!Hub.appInFront.value) DisplayControl.home()
         return dev.hermeshome.app.ui.Canvas.draw(d)
@@ -181,8 +195,22 @@ class Actions(private val ctx: Context) {
         return all.firstOrNull { it.first == q }?.first ?: all.firstOrNull { it.second.lowercase() == q }?.first ?: all.firstOrNull { it.second.lowercase().contains(q) }?.first
     }
 
-    private suspend fun search(query: String, app: String): JSONObject {
-        val pkg = if (app.isEmpty()) "" else resolve(app) ?: return err("App nicht installiert: $app")
+    private val music = MediaApps(ctx)
+
+    /** The named music app, else the one the user chose, else the one with a session. */
+    private fun musicApp(a: JSONObject): String? = a.optString("app").ifEmpty { Prefs.musicApp }.takeIf { it.isNotEmpty() }?.let { resolve(it) } ?: Hub.nowPlaying.value?.app
+
+    private suspend fun search(query: String, app: String, kind: String): JSONObject {
+        val wanted = app.ifEmpty { Prefs.musicApp }
+        val pkg = if (wanted.isEmpty()) "" else resolve(wanted) ?: return err("App nicht installiert: $wanted")
+        // In the background first: no app jumps onto the screen.
+        if (pkg == MediaApps.AMAZON && Prefs.agentControl) {
+            Hub.agentBusy.value = "Amazon Music"
+            val r = music.amazon(query, kind)
+            goHome()
+            if (r != null) return r
+        }
+        if (pkg.isNotEmpty() && pkg != known["youtube"]) music.search(pkg, query)?.let { return it }
         DisplayControl.stayInApp()
         val i = if (pkg == known["youtube"]) Intent(Intent.ACTION_SEARCH).setPackage(pkg).putExtra(SearchManager.QUERY, query)
         else Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*").putExtra(SearchManager.QUERY, query).apply { if (pkg.isNotEmpty()) setPackage(pkg) }
@@ -191,11 +219,54 @@ class Actions(private val ctx: Context) {
         return err("Die App unterstützt keine Suche. Mit app_open und ui_* bedienen.")
     }
 
-    private suspend fun playUrl(url: String): JSONObject = withContext(Dispatchers.IO) {
+    /** The own stream first, then whatever app plays. */
+    private fun mediaState(): JSONObject? {
+        val s = stream
+        if (s != null) return runCatching {
+            val long = s.duration
+            JSONObject().put("state", if (s.isPlaying) "playing" else "paused").put("title", streamTitle).put("artist", "").put("app", "stream")
+                .put("position", s.currentPosition / 1000).put("duration", if (long > 0) long / 1000 else JSONObject.NULL)
+        }.getOrNull()
+        val n = Hub.nowPlaying.value ?: return null
+        val (pos, len) = NotificationHub.instance?.position() ?: (0L to 0L)
+        return JSONObject().put("state", if (n.playing) "playing" else "paused").put("title", n.title).put("artist", n.artist).put("app", n.app)
+            .put("position", pos / 1000).put("duration", if (len > 0) len / 1000 else JSONObject.NULL)
+    }
+
+    private fun seek(ms: Long): Boolean {
+        val s = stream ?: return NotificationHub.instance?.seek(ms) ?: false
+        return runCatching { s.seekTo(ms.coerceAtLeast(0).toInt()) }.isSuccess
+    }
+
+    private fun dndOn() = ctx.getSystemService(NotificationManager::class.java).currentInterruptionFilter.let { it != NotificationManager.INTERRUPTION_FILTER_ALL && it != NotificationManager.INTERRUPTION_FILTER_UNKNOWN }
+
+    /** A spoken message from elsewhere, e.g. from Home Assistant: above the music, which goes on afterwards. */
+    private suspend fun announceUrl(url: String): JSONObject = withContext(Dispatchers.IO) {
+        if (!url.startsWith("http://") && !url.startsWith("https://")) return@withContext err("Nur http(s)-Adressen.")
+        val voice = VoiceService.instance
+        val p = MediaPlayer()
+        runCatching {
+            p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            p.setDataSource(url); p.prepare()
+            Hub.poke()
+            voice?.engine?.ownVoice = true
+            voice?.speech?.duck(true)
+            stream?.setVolume(0.2f, 0.2f)
+            p.setOnCompletionListener { it.release(); stream?.setVolume(1f, 1f); voice?.speech?.duck(false); voice?.engine?.ownVoice = false }
+            p.setOnErrorListener { m, _, _ -> m.release(); stream?.setVolume(1f, 1f); voice?.speech?.duck(false); voice?.engine?.ownVoice = false; true }
+            p.start()
+            ok("seconds" to p.duration / 1000)
+        }.getOrElse { p.release(); voice?.speech?.duck(false); voice?.engine?.ownVoice = false; err("Wiedergabe: ${it.message}") }
+    }
+
+    private suspend fun playUrl(url: String, title: String): JSONObject = withContext(Dispatchers.IO) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return@withContext err("Nur http(s)-Adressen.")
         playStop()
         runCatching {
+            streamTitle = title.take(120).ifEmpty { Uri.parse(url).lastPathSegment?.take(120).orEmpty() }
             stream = MediaPlayer().apply {
+                setOnCompletionListener { if (stream === it) playStop() }
+                setOnErrorListener { m, _, _ -> if (stream === m) playStop(); true }
                 setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
                 setDataSource(url); prepare(); start()
             }
@@ -203,7 +274,7 @@ class Actions(private val ctx: Context) {
         }.getOrElse { playStop(); err("Wiedergabe: ${it.message}") }
     }
 
-    private fun playStop() { runCatching { stream?.stop() }; stream?.release(); stream = null }
+    private fun playStop() { val s = stream; stream = null; runCatching { s?.stop() }; s?.release() }
 
     // ---- apps ----
 
@@ -239,13 +310,43 @@ class Actions(private val ctx: Context) {
         Hub.agentBusy.value = when (name) { "ui_look", "ui_screenshot" -> "Sieht auf den Bildschirm"; "ui_tap" -> "Tippt"; "ui_type" -> "Schreibt"; else -> "Bedient das Gerät" }
         fun done(ok: Boolean) = if (ok) ok() else err("Aktion nicht möglich")
         return when (name) {
-            "ui_look" -> c.tree()
+            "ui_look" -> c.tree(a.optString("find"))
+            "ui_do" -> steps(c, a)
+            "ui_wait" -> done(c.await(a.getString("text"), a.optInt("seconds", 8)))
+            "ui_scroll" -> done(c.scrollTo(a.getString("text"), a.optString("direction", "down")))
+            "ui_drag" -> done(c.drag(a.getInt("x1"), a.getInt("y1"), a.getInt("x2"), a.getInt("y2"))).also { c.settle() }
             "ui_screenshot" -> c.screenshot()
-            "ui_tap" -> done(c.tap(a.int("n"), a.int("x"), a.int("y"), a.optBoolean("long"))).also { c.settle() }
+            "ui_tap" -> { val n = a.int("n") ?: a.optString("text").takeIf { it.isNotEmpty() }?.let { c.find(it) ?: return err("Not on the screen: $it") }
+                done(c.tap(n, a.int("x"), a.int("y"), a.optBoolean("long"))).also { c.settle() } }
             "ui_swipe" -> done(c.swipe(a.optString("direction", "down"))).also { c.settle() }
-            "ui_type" -> done(c.type(a.getString("text"), a.int("n"))).also { if (a.optBoolean("enter")) { delay(200); c.enter() }; c.settle() }
+            "ui_type" -> done(c.type(a.getString("text"), a.int("n") ?: a.optString("into").takeIf { it.isNotEmpty() }?.let { c.find(it, true) ?: return err("No such field: $it") })).also { if (a.optBoolean("enter")) { delay(200); c.enter() }; c.settle() }
             else -> if (a.optString("key") == "home") { goHome(); ok() } else done(c.key(a.optString("key"))).also { c.settle() }
         }
+    }
+
+    /** Several steps in one call; stops at the first that does not work and shows the screen as it then is. */
+    private suspend fun steps(c: ControlService, a: JSONObject): JSONObject {
+        val list = a.getJSONArray("steps")
+        if (list.length() !in 1..15) return err("1 to 15 steps.")
+        var done = 0
+        var problem: String? = null
+        for (i in 0 until list.length()) {
+            val s = list.getJSONObject(i)
+            if (aborted) { problem = "Vom Nutzer abgebrochen."; break }
+            while (paused && !aborted) delay(100)
+            lastAction = System.currentTimeMillis()
+            val what = s.optString("do")
+            val r = when (what) {
+                "open" -> openApp(s.getString("app")).also { delay(900); c.settle() }
+                "url" -> openUrl(s.getString("url")).also { delay(900); c.settle() }
+                "tap", "type", "swipe", "scroll", "wait", "key", "drag" -> if (Hub.appInFront.value) err("Das Dashboard darf der Agent nicht bedienen. Zuerst mit open eine App öffnen.") else if (Hub.approval.value != null) err("Es wartet eine Freigabe.") else ui("ui_$what", s)
+                "pause" -> { delay(s.optLong("ms", 500).coerceIn(100, 5000)); ok() }
+                else -> err("Unknown step: $what")
+            }
+            if (r.has("error")) { problem = r.getString("error"); break }
+            done++
+        }
+        return c.tree(a.optString("find")).put("done", done).put("of", list.length()).apply { if (problem != null) put("stopped", "step ${done + 1}: $problem") }
     }
 
     // ---- radios and hardware ----
@@ -281,7 +382,7 @@ class Actions(private val ctx: Context) {
     private fun torch(on: Boolean): JSONObject = runCatching {
         val cm = ctx.getSystemService(CameraManager::class.java)
         val id = cm.cameraIdList.first { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
-        cm.setTorchMode(id, on); ok()
+        cm.setTorchMode(id, on); torchOn = on; ok()
     }.getOrElse { err("Keine Taschenlampe") }
 
     private fun dnd(on: Boolean): JSONObject = runCatching {

@@ -27,6 +27,8 @@ object RemoteSettings {
         "ttsVoice" to int(0, 9, { Prefs.ttsVoice }) { Prefs.ttsVoice = it },
         "ttsSpeed" to float(0.8, 1.4, { Prefs.ttsSpeed }) { Prefs.ttsSpeed = it },
         "ttsVolume" to int(10, 100, { Prefs.ttsVolume }) { Prefs.ttsVolume = it },
+        "musicApp" to Item({ Prefs.musicApp }) { v -> (v as? String)?.takeIf { it.length <= 60 }?.let { Prefs.musicApp = it.trim() } != null },
+        "hints" to bool({ Prefs.hints }) { Prefs.hints = it; if (!it) dev.hermeshome.app.core.Hub.gentle = null },
         "chimes" to bool({ Prefs.chimes }) { Prefs.chimes = it },
         "wakeThreshold" to float(0.2, 0.9, { Prefs.wakeThreshold }) { Prefs.wakeThreshold = it },
         "textWake" to bool({ Prefs.textWake }) { Prefs.textWake = it },
