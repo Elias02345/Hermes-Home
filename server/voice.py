@@ -1,6 +1,9 @@
-"""Speech models and the WebSocket sessions of the displays.
+"""Speech models on CPU or GPU, and the WebSocket sessions of the displays.
 
 Stateless by design: no audio, text or fingerprint is stored. Who a voice belongs to is decided on the display.
+
+Placement: a child process first tries the GPU models (a missing kernel or too little memory may kill a process,
+but never this server). What is faster then runs there; everything else stays on the CPU.
 """
 
 from __future__ import annotations
@@ -10,6 +13,9 @@ import hashlib
 import json
 import logging
 import os
+import subprocess
+import sys
+import threading
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -22,19 +28,22 @@ MAX_CLIP = RATE * 2 * 40          # 40 s of 16 bit audio
 MAX_TEXT = 1000
 MAX_OPEN = 6                      # running requests per display
 AUDIO, VOICE = 1, 2
+LANGUAGES = ("de", "en", "fr", "es", "it", "pt", "nl", "pl", "cs", "da", "sv", "fi", "hu", "ro", "bg", "el", "hr", "sk", "sl", "et", "lt", "lv", "uk", "ru")
+PROBE_TEXT = {"de": "Schön, dass du da bist. Ich bin gleich bereit.", "en": "Nice to have you here. I will be ready in a moment."}
 log = logging.getLogger("voice")
 
 
-def catalog() -> list[dict]:
-    return json.loads(Path(__file__).with_name("models.json").read_text())
+# ---- model files ----
+
+def catalog(name: str = "models.json") -> list[dict]:
+    return json.loads(Path(__file__).with_name(name).read_text())
 
 
-def fetch(data: Path, groups: set[str], progress) -> Path:
+def fetch(data: Path, items: list[dict], progress) -> Path:
     """Downloads missing model files, resumes partial ones and checks SHA-256."""
     root = data / "models"
-    todo = [i for i in catalog() if i["group"] in groups]
-    total, done = sum(i["size"] for i in todo), 0
-    for item in todo:
+    total, done = sum(i["size"] for i in items) or 1, 0
+    for item in items:
         target = root / item["path"]
         if not (target.exists() and target.stat().st_size == item["size"]):
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -68,89 +77,225 @@ def fetch(data: Path, groups: set[str], progress) -> Path:
     return root
 
 
-class Models:
-    def __init__(self, data: Path, steps: int, progress):
+# ---- engines ----
+
+def threads() -> int:
+    return int(os.environ.get("THREADS") or 4)
+
+
+class Stt:
+    def __init__(self, root: Path, gpu: bool):
         import numpy as np
         import sherpa_onnx as so
-        self.np, self.so = np, so
-        threads = int(os.environ.get("THREADS") or 4)
-        root = fetch(data, {"parakeet", "supertonic", "speaker"}, progress)
-        base = {i["group"]: root / Path(i["path"]).parent for i in catalog()}
+        self.np, self.gpu = np, gpu
+        base = {i["group"]: root / Path(i["path"]).parent for i in catalog() + catalog("models-gpu.json")}
         d = base["parakeet"]
-        self.stt = so.OfflineRecognizer.from_transducer(
-            str(d / "encoder.int8.onnx"), str(d / "decoder.int8.onnx"), str(d / "joiner.int8.onnx"), str(d / "tokens.txt"),
-            num_threads=threads, model_type="nemo_transducer")
-        d = base["supertonic"]
-        parts = {k: str(d / f"{k}.int8.onnx") for k in ("duration_predictor", "text_encoder", "vector_estimator", "vocoder")}
+        if gpu:
+            g = base["parakeet-gpu"]
+            files = (g / "encoder.fp16.onnx", g / "decoder.onnx", g / "joiner.onnx")
+        else:
+            files = (d / "encoder.int8.onnx", d / "decoder.int8.onnx", d / "joiner.int8.onnx")
+        self.rec = so.OfflineRecognizer.from_transducer(*map(str, files), str(d / "tokens.txt"), num_threads=1 if gpu else threads(),
+                                                        model_type="nemo_transducer", provider="cuda" if gpu else "cpu")
+
+    def run(self, pcm: bytes) -> str:
+        s = self.rec.create_stream()
+        s.accept_waveform(RATE, self.np.frombuffer(pcm[:len(pcm) // 2 * 2], dtype="<i2").astype("float32") / 32768)
+        self.rec.decode_stream(s)
+        return s.result.text.strip()
+
+    def measure(self) -> float:
+        """Seconds for three seconds of audio; the first run of a GPU compiles kernels and does not count."""
+        import math
+        tone = b"".join(int(3000 * math.sin(i / 9) * math.sin(i / 900)).to_bytes(2, "little", signed=True) for i in range(RATE * 3))
+        self.run(tone)
+        self.run(tone)
+        t = time.monotonic()
+        self.run(tone)
+        return time.monotonic() - t
+
+
+class Tts:
+    def __init__(self, root: Path, gpu: bool):
+        import numpy as np
+        import sherpa_onnx as so
+        self.np, self.so, self.gpu = np, so, gpu
+        base = {i["group"]: root / Path(i["path"]).parent for i in catalog() + catalog("models-gpu.json")}
+        d, g = base["supertonic"], base["supertonic-gpu"]
+        parts = {k: str(g / f"{k}.onnx" if gpu else d / f"{k}.int8.onnx") for k in ("duration_predictor", "text_encoder", "vector_estimator", "vocoder")}
         self.tts = so.OfflineTts(so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(
             supertonic=so.OfflineTtsSupertonicModelConfig(
                 **parts, tts_json=str(d / "tts.json"), unicode_indexer=str(d / "unicode_indexer.bin"), voice_style=str(d / "voice.bin")),
-            num_threads=threads)))
-        speaker = next(i["path"] for i in catalog() if i["group"] == "speaker")
-        self.ex = so.SpeakerEmbeddingExtractor(so.SpeakerEmbeddingExtractorConfig(str(root / speaker), 2))
+            num_threads=1 if gpu else threads(), provider="cuda" if gpu else "cpu")))
         self.rate, self.voices = self.tts.sample_rate, self.tts.num_speakers
-        # Warm up, so the first person does not wait.
-        self.speak("Hallo.", 0, 1.0, 2, "de")
-        self.auto = 8
-        self.speed = self.measure(8)
-        if self.speed > 0.4:  # the answer must start quickly and never stall
-            self.auto = 5 if self.speed < 0.65 else 3
-            self.speed = self.measure(self.auto)
-        self.steps = steps or self.auto
-        t = time.monotonic()
-        self.transcribe(bytes(RATE * 6))
-        log.info("ready: speech %.2f s per second of audio (%d steps), recognition %.2f s for 3 s", self.speed, self.auto, time.monotonic() - t)
 
-    def set_steps(self, steps: int) -> None:
-        self.steps = steps or self.auto
-
-    def measure(self, steps: int) -> float:
-        t = time.monotonic()
-        pcm = self.speak("Schön, dass du da bist. Ich bin gleich bereit.", 0, 1.0, steps, "de")
-        return (time.monotonic() - t) / (len(pcm) / 2 / self.tts.sample_rate)
-
-    def floats(self, pcm: bytes):
-        return self.np.frombuffer(pcm[:len(pcm) // 2 * 2], dtype="<i2").astype("float32") / 32768
-
-    def transcribe(self, pcm: bytes) -> str:
-        s = self.stt.create_stream()
-        s.accept_waveform(RATE, self.floats(pcm))
-        self.stt.decode_stream(s)
-        return s.result.text.strip()
-
-    def embed(self, pcm: bytes) -> list[float]:
-        s = self.ex.create_stream()
-        s.accept_waveform(RATE, self.floats(pcm))
-        s.input_finished()
-        v = self.np.array(self.ex.compute(s))
-        return [round(float(x), 6) for x in v / max(float(self.np.linalg.norm(v)), 1e-6)]
-
-    def speak(self, text: str, voice: int, speed: float, steps: int, lang: str) -> bytes:
+    def run(self, text: str, voice: int, speed: float, steps: int, lang: str) -> bytes:
         c = self.so.GenerationConfig()
-        c.sid = min(max(voice, 0), self.tts.num_speakers - 1)
+        c.sid = min(max(voice, 0), self.voices - 1)
         c.speed = speed
         c.num_steps = steps
         c.extra = {"lang": lang}
         a = self.tts.generate(text, c)
         return (self.np.clip(self.np.array(a.samples), -1, 1) * 32767).astype("<i2").tobytes()
 
+    def measure(self, steps: int, warm: bool = True) -> float:
+        """Seconds of work per second of audio."""
+        if warm:
+            for _ in range(2 if self.gpu else 1):
+                self.run(PROBE_TEXT["de"], 0, 1.0, steps if self.gpu else 2, "de")
+        t = time.monotonic()
+        pcm = self.run(PROBE_TEXT["en"], 1, 1.0, steps, "en")
+        return (time.monotonic() - t) / (len(pcm) / 2 / self.rate)
+
+    def best_steps(self) -> tuple[int, float]:
+        """The answer must start quickly and never stall: the best quality that stays well under real time."""
+        for steps in (12, 8, 5, 3):
+            speed = self.measure(steps, warm=steps == 12)
+            if speed < (0.15 if steps == 12 else 0.4) or steps == 3:
+                return steps, speed
+        raise AssertionError
+
+
+def gpu_info() -> dict:
+    """What the graphics card reports; empty without one."""
+    try:
+        p = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total,memory.used,temperature.gpu,utilization.gpu,driver_version", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=5)
+        name, total, used, temp, load, driver = [x.strip() for x in p.stdout.splitlines()[0].split(",")]
+        return {"name": name, "total": int(total), "used": int(used), "temp": int(temp), "load": int(load), "driver": driver}
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return {}
+
+
+def gpu_build() -> bool:
+    """Whether this image contains the CUDA version of the libraries."""
+    import importlib.util
+    spec = importlib.util.find_spec("sherpa_onnx")
+    return bool(spec and spec.submodule_search_locations and any((Path(p) / "lib" / "libonnxruntime_providers_cuda.so").exists() for p in spec.submodule_search_locations))
+
+
+def probe(data: Path) -> dict:
+    """Runs in a child process: loads both models on the GPU together, as they will run later."""
+    root = data / "models"
+    before = gpu_info().get("used", 0)
+    out: dict = {}
+    tts = Tts(root, True)
+    out["tts"] = tts.measure(8)
+    try:
+        stt = Stt(root, True)
+        out["stt"] = stt.measure()
+    except Exception as e:
+        out["stt_error"] = str(e)[:200]
+    out["used"] = gpu_info().get("used", 0) - before
+    return out
+
+
+class Models:
+    """The chosen engines. A GPU failure at run time falls back to the CPU for good."""
+
+    def __init__(self, data: Path, steps: int, progress, want_gpu: str):
+        import numpy as np
+        import sherpa_onnx as so
+        self.np, self.so = np, so
+        self.root = fetch(data, [i for i in catalog() if i["group"] in ("parakeet", "supertonic", "speaker")], progress)
+        self.lock, self.gpu_lock = threading.Lock(), threading.Lock()
+        self.note, self.gpu = "", gpu_info()
+        stt_gpu = tts_gpu = False
+        if want_gpu != "off" and self.gpu and gpu_build():
+            fetch(data, catalog("models-gpu.json"), progress)
+            found = self.try_gpu()
+            if found:
+                cpu_stt, cpu_tts = Stt(self.root, False), Tts(self.root, False)
+                stt_gpu = "stt" in found and found["stt"] < cpu_stt.measure()
+                tts_gpu = found["tts"] < cpu_tts.measure(8)
+                del cpu_stt, cpu_tts
+        elif self.gpu and not gpu_build():
+            self.note = "A graphics card was found, but this image has no CUDA. Use the tag ending in -cuda."
+        elif want_gpu == "on" and not self.gpu:
+            self.note = "GPU=on, but no graphics card is visible in the container."
+        self.tts = Tts(self.root, tts_gpu)  # first: it needs less memory and gains most
+        self.stt = Stt(self.root, stt_gpu)
+        speaker = next(i["path"] for i in catalog() if i["group"] == "speaker")
+        self.ex = so.SpeakerEmbeddingExtractor(so.SpeakerEmbeddingExtractorConfig(str(self.root / speaker), 2))
+        self.rate, self.voices = self.tts.rate, self.tts.voices
+        self.stt_time = self.stt.measure()
+        self.auto, self.speed = self.tts.best_steps()
+        self.steps = steps or self.auto
+        log.info("ready: speech on %s, %.2f s per second of audio (%d steps); recognition on %s, %.2f s for 3 s",
+                 "GPU" if self.tts.gpu else "CPU", self.speed, self.auto, "GPU" if self.stt.gpu else "CPU", self.stt_time)
+
+    def try_gpu(self) -> dict | None:
+        try:
+            p = subprocess.run([sys.executable, str(Path(__file__).with_name("main.py")), "probe-gpu"], capture_output=True, text=True, timeout=300)
+            line = next((x for x in reversed(p.stdout.splitlines()) if x.startswith("{")), None)
+            if p.returncode or not line:
+                last = [x for x in p.stderr.splitlines() if x.strip()]
+                raise RuntimeError(f"exit code {p.returncode}: {last[-1][:200] if last else 'no output'}")
+            found = json.loads(line)
+            # The library silently computes on the CPU when CUDA does not start.
+            if "fallback to cpu" in p.stderr.lower():
+                why = next((x for x in p.stderr.splitlines() if "Failed to enable CUDA" in x), "")
+                raise RuntimeError("CUDA did not start. " + why.rpartition("]")[2].strip()[:200])
+            if found["used"] < 100:
+                raise RuntimeError(f"the models are not on the card ({found['used']} MB in use)")
+            log.info("GPU test: speech %.2f s per second, recognition %s, %d MB in use", found["tts"],
+                     f"{found['stt']:.2f} s for 3 s" if "stt" in found else found.get("stt_error"), found["used"])
+            return found
+        except (RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as e:
+            self.note = f"The graphics card could not be used: {e}"
+            log.warning("%s", self.note)
+            return None
+
+    def _on(self, engine: str, f):
+        """One job at a time on a small GPU; a failure moves this engine to the CPU."""
+        e = getattr(self, engine)
+        if not e.gpu:
+            return f(e)
+        with self.gpu_lock:
+            try:
+                return f(e)
+            except RuntimeError as x:
+                with self.lock:
+                    if getattr(self, engine).gpu:
+                        self.note = f"{engine} moved to the CPU after a GPU error: {str(x)[:160]}"
+                        log.error("%s", self.note)
+                        setattr(self, engine, (Stt if engine == "stt" else Tts)(self.root, False))
+        return f(getattr(self, engine))
+
+    def set_steps(self, steps: int) -> None:
+        self.steps = steps or self.auto
+
+    def transcribe(self, pcm: bytes) -> str:
+        return self._on("stt", lambda e: e.run(pcm))
+
+    def speak(self, text: str, voice: int, speed: float, steps: int, lang: str) -> bytes:
+        return self._on("tts", lambda e: e.run(text, voice, speed, steps, lang if lang in LANGUAGES else "en"))
+
+    def embed(self, pcm: bytes) -> list[float]:
+        s = self.ex.create_stream()
+        s.accept_waveform(RATE, self.np.frombuffer(pcm[:len(pcm) // 2 * 2], dtype="<i2").astype("float32") / 32768)
+        s.input_finished()
+        v = self.np.array(self.ex.compute(s))
+        return [round(float(x), 6) for x in v / max(float(self.np.linalg.norm(v)), 1e-6)]
+
 
 class Engine:
     """Loads the models in the background and limits how much runs at once."""
 
-    def __init__(self, data: Path, enabled: bool, steps: int):
-        self.data, self.enabled, self.steps = data, enabled, steps
+    def __init__(self, data: Path, enabled: bool, steps: int, gpu: str = "auto"):
+        self.data, self.enabled, self.steps, self.gpu = data, enabled, steps, gpu
         self.workers = int(os.environ.get("WORKERS") or 2)
         self.pool = ThreadPoolExecutor(self.workers)
         self.models: Models | None = None
         self.error, self.progress, self.running = "", 0.0, 0
         self.clients: dict[str, int] = {}
+        self._gpu: tuple[float, dict] = (0, {})
 
     async def load(self) -> None:
         def progress(x):
             self.progress = x
         try:
-            self.models = await asyncio.get_running_loop().run_in_executor(self.pool, Models, self.data, self.steps, progress)
+            self.models = await asyncio.get_running_loop().run_in_executor(self.pool, Models, self.data, self.steps, progress, self.gpu)
         except Exception as e:
             self.error = f"{type(e).__name__}: {e}"
             log.error("models: %s", self.error)
@@ -170,11 +315,14 @@ class Engine:
         finally:
             self.running -= 1
 
-    def state(self) -> dict:
+    async def state(self) -> dict:
         m = self.models
+        if m and m.gpu and time.monotonic() - self._gpu[0] > 5:
+            self._gpu = (time.monotonic(), await asyncio.get_running_loop().run_in_executor(None, gpu_info))
         return {"enabled": self.enabled, "ready": m is not None, "error": self.error, "progress": round(self.progress, 3),
-                "running": self.running, "clients": sum(self.clients.values()),
-                **({"speed": round(m.speed, 2), "steps": m.steps, "auto": m.auto, "manual": self.steps, "voices": m.voices} if m else {})}
+                "running": self.running, "clients": sum(self.clients.values()), "languages": LANGUAGES,
+                **({"speed": round(m.speed, 3), "stt_time": round(m.stt_time, 3), "steps": m.steps, "auto": m.auto, "manual": self.steps, "voices": m.voices,
+                    "note": m.note, "stt_on": "gpu" if m.stt.gpu else "cpu", "tts_on": "gpu" if m.tts.gpu else "cpu", "gpu": self._gpu[1] or m.gpu} if m else {})}
 
 
 class Session:
@@ -253,10 +401,11 @@ class Session:
     async def live(self, rid: int):
         """Interim transcript. Skipped while the machine is busy, so it never delays a real answer."""
         done, last = 0, ""
+        fast = self.engine.models.stt_time < 0.2
         while (clip := self.clips.get(rid)) is not None:
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(0.2 if fast else 0.35)
             # Longer speech takes longer to read, so look less often.
-            if len(clip) - done < RATE + len(clip) // 4 or self.engine.busy():
+            if len(clip) - done < RATE // (2 if fast else 1) + len(clip) // (12 if fast else 4) or self.engine.busy():
                 continue
             done = len(clip)
             text = await self.engine.work(self.engine.models.transcribe, bytes(clip))

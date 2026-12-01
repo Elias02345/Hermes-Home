@@ -29,7 +29,12 @@ def mac(key, *parts):
     return hmac.new(key.encode(), "|".join(parts).encode(), hashlib.sha256).hexdigest()
 
 
+tunnel: list = []
+hub = None
+
+
 async def plugin(s, key, answer=None):
+    global hub
     ws = await s.ws_connect(URL + "/plugin")
     nonce, mine = (await ws.receive_json())["nonce"], secrets.token_urlsafe(32)
     await ws.send_json({"nonce": mine, "mac": mac(key, "home-hub-plugin-v1", nonce, mine), "info": {"version": "t", "evil": "x"}})
@@ -37,10 +42,16 @@ async def plugin(s, key, answer=None):
     if r.type is not aiohttp.WSMsgType.TEXT:
         return None, None
     ready = json.loads(r.data)
+    hub = ws
 
     async def serve():
         async for raw in ws:
             m = json.loads(raw.data)
+            if m["type"] != "ask":
+                tunnel.append(m)
+                if m["type"] == "data":
+                    await ws.send_json({"type": "data", "c": m["c"], "d": "echo " + m["d"]})
+                continue
             await ws.send_json({"type": "answer", "id": m["id"], "result": answer(m["op"], m["args"])})
     return (asyncio.create_task(serve()) if answer else ws), hmac.compare_digest(ready["mac"], mac(key, "home-hub-server-v1", mine, nonce))
 
@@ -62,7 +73,7 @@ async def main():
         for p in ("/main.py", "/static/../main.py", "/..%2fmain.py", "/data/secrets/voice.key"):
             check("not served: " + p, (await req("GET", p))[0] == 404)
         check("me", (await req("GET", "/api/me"))[1]["setup"] is True)
-        for m, p in (("GET", "/api/overview"), ("GET", "/api/log"), ("POST", "/api/pair"), ("POST", "/api/tts"), ("POST", "/api/announce"), ("POST", "/api/server"),
+        for m, p in (("GET", "/api/overview"), ("GET", "/api/log"), ("POST", "/api/pair"), ("POST", "/api/tts"), ("POST", "/api/announce"), ("POST", "/api/server"), ("GET", "/api/people"), ("POST", "/api/people"), ("POST", "/api/update"), ("POST", "/api/apk?version=1.0.0"),
                      ("POST", "/api/password"), ("POST", f"/api/devices/{DID}/call"), ("DELETE", f"/api/devices/{DID}")):
             check(f"login needed: {m} {p}", (await req(m, p, {}, anon))[0] == 401)
         check("login before setup", (await req("POST", "/api/login", {"password": ""}))[0] == 403)
@@ -87,7 +98,8 @@ async def main():
         def answer(op, args):
             seen.append((op, args))
             return {"devices": {"devices": [{"id": DID, "name": "<b>Küche</b>", "room": "Küche", "online": True}]}, "pair": {"code": "ABCD-EFGH", "ttl": 300, "url": "ws://192.168.1.2:8655"},
-                    "call": {"ok": True, "battery": 80, "echo": args.get("args")}, "update": {"ok": True}, "revoke": {"ok": True}}[op]
+                    "call": {"ok": True, "battery": 80, "echo": args.get("args")}, "update": {"ok": True}, "revoke": {"ok": True},
+                    "people": {"people": [{"id": "p-a", "name": "A"}], "chats": []}, "person": {"ok": True, "got": args.get("person")}}[op]
         task, proof = await plugin(anon, SECRET, answer)
         check("plugin: connected, server proves itself", proof)
         st, o, _ = await req("GET", "/api/overview")
@@ -98,6 +110,24 @@ async def main():
         check("call", r["echo"] == {"percent": 30})
         for bad in ("ui_screenshot", "ui_tap", "notifications_list", "play_url", "wifi_set", "app_open"):
             check("not allowed: " + bad, (await req("POST", f"/api/devices/{DID}/call", {"action": bad}))[0] == 403)
+        check("people", (await req("GET", "/api/people"))[1]["people"][0]["id"] == "p-a")
+        check("person", (await req("POST", "/api/people", {"id": "p-a", "link": "telegram:1:"}))[1]["got"] == {"id": "p-a", "link": "telegram:1:"})
+        check("no app yet", (await req("POST", "/api/update", {"device": DID}))[0] == 409)
+
+        async def upload(data, version="1.2.3"):
+            async with s.post(f"{URL}/api/apk?version={version}", data=data, headers={**H, "Content-Type": "application/octet-stream"}) as r:
+                return r.status, await r.json()
+        check("upload: not an APK", (await upload(b"hello"))[0] == 400)
+        check("upload: no version", (await upload(b"PK\x03\x04" + bytes(100), "x"))[0] == 400)
+        st, a = await upload(b"PK\x03\x04" + bytes(200_000))
+        check("upload larger than other requests", st == 200 and a["size"] == 200_004)
+        async with anon.get(f"{URL}/apk/{a['sha256']}.apk") as r:
+            check("displays get exactly that file", r.status == 200 and hashlib.sha256(await r.read()).hexdigest() == a["sha256"])
+        check("no other file", (await req("GET", "/apk/" + "0" * 64 + ".apk"))[0] == 404 and (await req("GET", "/apk/state.json"))[0] == 404)
+        check("update is offered to the display", (await req("POST", "/api/update", {"device": DID}))[1]["echo"] == {"path": f"/apk/{a['sha256']}.apk", "sha256": a["sha256"], "size": 200_004, "version": "1.2.3"})
+        check("settings", (await req("POST", "/api/server", {"auto_update": False, "update_from": 2}))[0] == 200 and (await req("GET", "/api/overview"))[1]["updates"]["from"] == 2)
+        check("unknown setting", (await req("POST", "/api/server", {"evil": 1}))[0] == 400)
+        check("linked to Hermes", (await req("GET", "/health/hermes"))[0] == 200)
         check("bad device id", (await req("POST", "/api/devices/..%2f..%2fx/call", {"action": "status"}))[0] == 404)
         check("rename", (await req("POST", f"/api/devices/{DID}", {"name": "A", "room": "B"}))[1] == {"ok": True})
         check("rename bad", (await req("POST", f"/api/devices/{DID}", {"name": "A"}))[0] == 400)
@@ -110,7 +140,25 @@ async def main():
             await req("GET", "/api/overview")
             await asyncio.sleep(1)
         check("status polled while watched", (await req("GET", "/api/overview"))[1]["devices"][0]["status"]["battery"] == 80)
+        line = await anon.ws_connect(URL + "/display")
+        for _ in range(20):
+            if tunnel:
+                break
+            await asyncio.sleep(0.1)
+        await line.send_str("hello")
+        check("display line reaches the plugin and back", (await asyncio.wait_for(line.receive(), 5)).data == "echo hello" and tunnel[0]["type"] == "open")
+        await line.close()
+        await asyncio.sleep(0.3)
+        check("closing is passed on", tunnel[-1]["type"] == "shut")
+        line = await anon.ws_connect(URL + "/display")
         task.cancel()
+        await hub.close()
+        check("display is told when Hermes goes", (await asyncio.wait_for(line.receive(), 8)).type is aiohttp.WSMsgType.CLOSE)
+        try:
+            await anon.ws_connect(URL + "/display")
+            check("no line without Hermes", False)
+        except aiohttp.WSServerHandshakeError as e:
+            check("no line without Hermes", e.status == 503)
         check("too large", (await req("POST", "/api/announce", {"text": "x" * 100_000, "devices": []}))[0] == 413)
         check("steps", (await req("POST", "/api/server", {"tts_steps": 3}))[0] == 200 and (await req("GET", "/api/overview"))[1]["voice"].get("manual", 3) == 3)
         check("steps range", (await req("POST", "/api/server", {"tts_steps": 99}))[0] == 400)
