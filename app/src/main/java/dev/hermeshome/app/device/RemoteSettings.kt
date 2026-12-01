@@ -14,7 +14,16 @@ object RemoteSettings {
     private fun float(from: Double, to: Double, get: () -> Float, set: (Float) -> Unit) = Item({ Math.round(get() * 100) / 100.0 }) { v -> num(v, from, to)?.let { set(it.toFloat()) } != null }
     private fun bool(get: () -> Boolean, set: (Boolean) -> Unit) = Item(get) { v -> (v as? Boolean)?.let { set(it) } != null }
 
+    private fun choice(options: Set<String>, get: () -> String, set: (String) -> Unit) = Item(get) { v -> (v as? String)?.takeIf { it in options }?.let { set(it) } != null }
+    private val places = setOf("auto", "device", "server")
+
     private val items: Map<String, Item> = linkedMapOf(
+        "language" to choice(dev.hermeshome.app.core.Lang.all.keys + "", { Prefs.language }) { Prefs.language = it; dev.hermeshome.app.core.Lang.load(Caps.app); VoiceService.instance?.modelsChanged() },
+        "wakeWords" to Item({ Prefs.wakeWords }) { v -> (v as? String)?.takeIf { s -> s.length <= 120 && s.split(',').all { it.trim().length in 3..30 } }?.let { Prefs.wakeWords = it.lowercase() } != null },
+        "wakeBare" to bool({ Prefs.wakeBare }) { Prefs.wakeBare = it },
+        "placeStt" to choice(places, { Prefs.placeStt }) { Prefs.placeStt = it },
+        "placeTts" to choice(places, { Prefs.placeTts }) { Prefs.placeTts = it },
+        "placeSpeaker" to choice(places, { Prefs.placeSpeaker }) { Prefs.placeSpeaker = it },
         "ttsVoice" to int(0, 9, { Prefs.ttsVoice }) { Prefs.ttsVoice = it },
         "ttsSpeed" to float(0.8, 1.4, { Prefs.ttsSpeed }) { Prefs.ttsSpeed = it },
         "ttsVolume" to int(10, 100, { Prefs.ttsVolume }) { Prefs.ttsVolume = it },

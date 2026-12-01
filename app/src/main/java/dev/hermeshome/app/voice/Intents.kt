@@ -1,6 +1,6 @@
 package dev.hermeshome.app.voice
 
-/** German commands that must work instantly and offline. Pure parsing; execution is in Assistant. */
+/** Commands that must work instantly and offline, in German and English. Pure parsing; execution is in Assistant. */
 sealed interface Intent {
     data object Stop : Intent
     data object Time : Intent
@@ -56,6 +56,91 @@ sealed interface Intent {
 
         private fun percent(t: String): Int? = Regex("(?:auf )?$N ?(?:%|prozent)").find(t)?.let { number(it.groupValues[1]) }
             ?: Regex("\\bauf $N$").find(t)?.let { number(it.groupValues[1])?.let { n -> if (n <= 10) n * 10 else n } }
+
+        /** Other languages only know how to stop; everything else is a job for Hermes. */
+        fun parse(raw: String, lang: String): Intent? = when (lang) {
+            "de" -> parse(raw)
+            "en" -> english(raw)
+            else -> if (Regex("^(stop|stopp|arr[eê]te|stoppe|silence|tais[- ]toi|annule|para|basta|calla|silencio|cancela|merci|gracias)[.!]?$", RegexOption.IGNORE_CASE).matches(raw.trim())) Stop else null
+        }
+
+        private val enOnes = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen")
+        private val enTens = listOf("twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety")
+
+        fun enNumber(s: String): Int? {
+            s.toIntOrNull()?.let { return it }
+            if (s == "a" || s == "an") return 1
+            if (s in listOf("hundred", "a hundred", "one hundred")) return 100
+            enOnes.indexOf(s).takeIf { it >= 0 }?.let { return it }
+            val p = s.split(' ', '-')
+            val ten = enTens.indexOf(p[0]).takeIf { it >= 0 } ?: return null
+            return (ten + 2) * 10 + (if (p.size > 1) enOnes.indexOf(p[1]).takeIf { it in 1..9 } ?: return null else 0)
+        }
+
+        private val EN = "([0-9]+|a hundred|an?|(?:" + (enTens.joinToString("|")) + ")(?:[ -](?:" + enOnes.subList(1, 10).joinToString("|") + "))?|" + enOnes.sortedByDescending { it.length }.joinToString("|") + ")"
+
+        fun enDuration(t: String): Long? {
+            var sec = 0L
+            if (Regex("half an hour").containsMatchIn(t)) return 1800
+            if (Regex("(an|one) hour and a half|one and a half hours").containsMatchIn(t)) return 5400
+            if (Regex("quarter of an hour").containsMatchIn(t)) return 900
+            for (m in Regex("$EN (hours?|minutes?|seconds?)\\b").findAll(t)) {
+                val n = enNumber(m.groupValues[1]) ?: continue
+                sec += n * when (m.groupValues[2][0]) { 'h' -> 3600L; 'm' -> 60L; else -> 1L }
+            }
+            return sec.takeIf { it > 0 }
+        }
+
+        private fun english(raw: String): Intent? {
+            val t = raw.lowercase().replace(Regex("[,.!?]"), " ").replace(Regex("\\b(please|just|now)\\b"), " ").replace(Regex("\\s+"), " ").trim()
+            if (t.isEmpty()) return null
+            if (Regex("^(stop|stop it|quiet|be quiet|shut up|silence|cancel|enough|never mind|nevermind|forget it|nothing|thanks|thank you|that's all)$").matches(t)) return Stop
+            if (Regex("^(what time is it|what's the time|what is the time|tell me the time)$").matches(t)) return Time
+            if (Regex("^(what day is (it|today)|what's the date( today)?|what is the date( today)?|which day is it)$").matches(t)) return Date
+            if (Regex("^(who am i|do you know me|do you recognize me|who is speaking)$").matches(t)) return WhoAmI
+            if (Regex("^(turn |switch )?(the |off the )?(screen|display) ?(off|black)?$").matches(t) && ("off" in t || "black" in t)) return ScreenOff
+            if (Regex("^(go |show |back |return )*(to )?(the |your )?(dashboard|home screen|main screen)$").matches(t)) return Dashboard
+            if (Regex("^(turn |switch )?(the |off the )?(microphone|mic) ?off?$|^mute (the )?(microphone|mic)$|^turn off the (microphone|mic)$").matches(t)) return MicOff
+            if ("timer" in t || Regex("\\b(remind|wake) me in\\b").containsMatchIn(t)) {
+                val d = enDuration(t)
+                if (d == null && Regex("\\b(stop|delete|cancel|clear|remove)\\b").containsMatchIn(t)) return CancelTimer(Regex("(\\w+) timer").find(t)?.groupValues?.get(1).orEmpty().let { if (it in setOf("the", "all", "my", "stop", "cancel", "delete", "clear", "remove", "a")) "" else it })
+                if (d == null && Regex("how (long|much time)").containsMatchIn(t)) return TimerLeft
+                if (d != null) {
+                    val label = Regex("\\bfor (?:the |my )([a-z]+)$").find(t)?.groupValues?.get(1)
+                        ?: Regex("\\b([a-z]+) timer\\b").find(t)?.groupValues?.get(1)?.takeIf { it !in setOf("a", "the", "another", "new", "minute", "minutes", "second", "seconds", "hour", "hours", "set", "start") && enNumber(it) == null }
+                        ?: Regex("remind me in .*? to (.+)$").find(t)?.groupValues?.get(1)
+                    return Timer(d, label.orEmpty().replaceFirstChar { it.uppercase() })
+                }
+            }
+            if (Regex("\\b(alarm|wake me)\\b").containsMatchIn(t)) {
+                Regex("(?:at|for) (half past |quarter past |quarter to )?$EN(?:[ :]$EN)?(?: o'clock)? ?(a m|p m|am|pm)?").find(t)?.let { m ->
+                    var h = enNumber(m.groupValues[2]) ?: return@let
+                    var min = m.groupValues[3].takeIf { it.isNotEmpty() }?.let { enNumber(it) } ?: 0
+                    when (m.groupValues[1].trim()) { "half past" -> min = 30; "quarter past" -> min = 15; "quarter to" -> { h -= 1; min = 45 } }
+                    val ap = m.groupValues[4].replace(" ", "")
+                    if ((ap == "pm" || "evening" in t || "afternoon" in t) && h < 12) h += 12
+                    if (ap == "am" && h == 12) h = 0
+                    if (h in 0..24 && min in 0..59) return Alarm(h % 24, min, "tomorrow" in t)
+                }
+            }
+            val local = !Regex("\\b(in the|living room|kitchen|bathroom|bedroom|tv|television|everywhere|lamp|lights?)\\b").containsMatchIn(t)
+            fun percent(): Int? = Regex("(?:to )?$EN ?(?:%|percent)").find(t)?.let { enNumber(it.groupValues[1]) } ?: Regex("\\bto $EN$").find(t)?.let { enNumber(it.groupValues[1])?.let { n -> if (n <= 10) n * 10 else n } }
+            if (local && Regex("\\bvolume\\b|\\blouder\\b|\\bquieter\\b|turn it (up|down)|\\bsofter\\b").containsMatchIn(t)) {
+                val p = percent(); val big = if ("much" in t || "a lot" in t) 25 else 10
+                return when { p != null -> Volume(p.coerceIn(0, 100), 0); "louder" in t || " up" in t -> Volume(null, big); "quieter" in t || "softer" in t || " down" in t -> Volume(null, -big); else -> null }
+            }
+            if (local && Regex("\\bbrightness\\b|(screen|display) .*(brighter|darker)|^(brighter|darker)$").containsMatchIn(t)) {
+                val p = percent()
+                return when { p != null -> Brightness(p.coerceIn(1, 100), 0); "brighter" in t || " up" in t -> Brightness(null, 20); "darker" in t || " down" in t -> Brightness(null, -20); else -> null }
+            }
+            if (local) {
+                if (Regex("^(pause|stop)( the)? ?(music|song|playback)?$").matches(t) || Regex("^music off$").matches(t)) return Media("pause")
+                if (Regex("^(resume|continue|keep playing|play on)( the)? ?(music|song|playback)?$").matches(t)) return Media("play")
+                if (Regex("^(next|skip)( this| the)? ?(song|track|title)?$").matches(t)) return Media("next")
+                if (Regex("^(previous|last)( song| track| title)$|^go back a (song|track)$").matches(t)) return Media("previous")
+            }
+            return null
+        }
 
         fun parse(raw: String): Intent? {
             val t = raw.lowercase().replace(Regex("[,.!?]"), " ").replace(Regex("\\b(bitte|mal|doch|denn|jetzt)\\b"), " ").replace(Regex("\\s+"), " ").trim()

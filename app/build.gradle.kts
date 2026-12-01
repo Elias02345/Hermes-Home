@@ -17,8 +17,8 @@ android {
         applicationId = "dev.hermeshome.app"
         minSdk = 31
         targetSdk = 34
-        versionCode = (System.getenv("VERSION_CODE") ?: "6").toInt()
-        versionName = System.getenv("VERSION_NAME") ?: "0.3.0"
+        versionCode = (System.getenv("VERSION_CODE") ?: "7").toInt()
+        versionName = System.getenv("VERSION_NAME") ?: "0.4.0"
     }
     signingConfigs {
         if (keystore != null) create("release") {

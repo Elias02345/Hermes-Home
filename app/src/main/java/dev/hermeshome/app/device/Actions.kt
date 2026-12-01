@@ -45,7 +45,7 @@ class Actions(private val ctx: Context) {
 
     fun names() = listOf("status", "volume_set", "brightness_set", "screen_show", "screen_clear", "screen_off", "announce", "timer_set", "timer_cancel", "timer_list", "alarm_set",
         "media_play", "media_pause", "media_next", "media_previous", "media_search", "play_url", "play_stop", "apps_list", "app_open", "url_open", "home",
-        "notifications_list", "notification_dismiss", "bluetooth_list", "bluetooth_set", "bluetooth_connect", "wifi_set", "torch_set", "dnd_set", "reboot", "settings_get", "settings_set") + control
+        "notifications_list", "notification_dismiss", "bluetooth_list", "bluetooth_set", "bluetooth_connect", "wifi_set", "torch_set", "dnd_set", "reboot", "settings_get", "settings_set", "app_update") + control
 
     /** The human always wins: while somebody speaks, the agent's hands rest. */
     fun pauseAgent(on: Boolean) { paused = on }
@@ -100,6 +100,7 @@ class Actions(private val ctx: Context) {
             "dnd_set" -> dnd(a.getBoolean("on"))
             "reboot" -> if (Prefs.rootOk) { Root.sh("sleep 2; svc power reboot || reboot"); ok() } else err("Braucht Root.")
             // Only people in the web UI reach these two; the plugin refuses them to the agent.
+            "app_update" -> Updater.start(ctx, a).let { if (it == null) ok("state" to Updater.state) else err(it) }
             "settings_get" -> ok("settings" to RemoteSettings.read())
             "settings_set" -> RemoteSettings.write(a).let { if (it == null) ok("settings" to RemoteSettings.read()) else err(it) }
             else -> ui(name, a)
@@ -115,7 +116,8 @@ class Actions(private val ctx: Context) {
             "android" to Build.VERSION.RELEASE, "playing" to Hub.nowPlaying.value?.let { "${it.title} – ${it.artist}" },
             "brightness" to (Prefs.brightness * 100).toInt(), "millivolt" to b.millivolt, "charging" to b.charging, "charge_info" to Charger.info,
             "app_version" to dev.hermeshome.app.BuildConfig.VERSION_NAME, "mic" to Prefs.micEnabled, "voice_server" to dev.hermeshome.app.net.VoiceServer.online(),
-            "uptime" to android.os.SystemClock.elapsedRealtime() / 1000)
+            "uptime" to android.os.SystemClock.elapsedRealtime() / 1000, "update" to Updater.state,
+            "busy" to (Hub.voice.value.phase.let { it == dev.hermeshome.app.core.Phase.LISTENING || it == dev.hermeshome.app.core.Phase.THINKING || it == dev.hermeshome.app.core.Phase.SPEAKING } || Timers.ringing.value != null || Hub.nowPlaying.value?.playing == true || Hub.agentBusy.value != null))
     }
 
     // ---- sound and light ----

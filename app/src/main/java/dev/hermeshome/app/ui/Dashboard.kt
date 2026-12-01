@@ -83,13 +83,13 @@ private fun Header(size: Int) {
     val now = rememberNow()
     val w by Weather.now.collectAsState()
     Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-        T(now.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN)), 18.sp, C.dim, FontWeight.Medium)
+        T(now.format(DateTimeFormatter.ofPattern(if (Lang.code == "de") "EEEE, d. MMMM" else "EEEE, d MMMM", Lang.locale)), 18.sp, C.dim, FontWeight.Medium)
         T(now.format(DateTimeFormatter.ofPattern("HH:mm")), size.sp, C.text, FontWeight.Thin, spacing = (-2).sp)
         w?.let {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(it.kind, 26.dp, C.text); Spacer(Modifier.width(10.dp))
                 T("${it.temp}°", 24.sp, C.text, FontWeight.Medium); Spacer(Modifier.width(10.dp))
-                T(listOfNotNull(it.text.ifEmpty { null }, it.high?.let { h -> "H $h°" }, it.low?.let { l -> "T $l°" }, it.rain?.takeIf { r -> r > 0 }?.let { r -> "Regen $r %" }).joinToString("  ·  "), 15.sp, C.dim, lines = 1)
+                T(listOfNotNull(it.text.ifEmpty { null }?.let { x -> tr(x) }, it.high?.let { h -> "↑ $h°" }, it.low?.let { l -> "↓ $l°" }, it.rain?.takeIf { r -> r > 0 }?.let { r -> tr("Regen {0} %", r) }).joinToString("  ·  "), 15.sp, C.dim, lines = 1)
             }
         }
     }
@@ -254,7 +254,7 @@ private fun Notices() {
                 T(hm(n.time), 13.sp, C.faint)
             }
         }
-        if (list.size > 4) T("+ ${list.size - 4} weitere", 14.sp, C.faint, modifier = Modifier.padding(top = 10.dp))
+        if (list.size > 4) T(tr("+ {0} weitere", list.size - 4), 14.sp, C.faint, modifier = Modifier.padding(top = 10.dp))
     }
 }
 
@@ -267,8 +267,8 @@ private fun Hints() {
     val people by (LocalContext.current.applicationContext as App).people.list.collectAsState()
     val list = listOfNotNull(
         "Hermes ist noch nicht gekoppelt".takeIf { link == Link.NONE },
-        "Hermes nicht erreichbar${if (info.isEmpty()) "" else ": $info"}".takeIf { link == Link.OFFLINE },
-        "Hermes: $info".takeIf { link == Link.DENIED },
+        (tr("Hermes nicht erreichbar") + (if (info.isEmpty()) "" else ": " + tr(info))).takeIf { link == Link.OFFLINE },
+        ("Hermes: " + tr(info)).takeIf { link == Link.DENIED },
         v.info.takeIf { it.isNotEmpty() && Prefs.micEnabled },
         "Noch keine Stimme eingelernt: alle gelten als Gast".takeIf { people.isEmpty() && link == Link.ONLINE },
     )
@@ -309,7 +309,7 @@ private fun BottomBar(onSettings: () -> Unit) {
                 !p.micEnabled -> "Mikrofon aus – tippen"
                 v.phase == Phase.LOADING -> "Sprachmodelle laden …"
                 v.phase == Phase.OFF -> v.info.ifEmpty { "Sprachdienst aus" }
-                else -> "„${p.wakePhrase.split(' ').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }}“"
+                else -> "„${dev.hermeshome.app.voice.Wake.shown()}“"
             }, 16.sp, C.dim, lines = 1)
         }
         Spacer(Modifier.width(10.dp))
@@ -333,9 +333,9 @@ fun Ambient(shift: Pair<Int, Int>) {
     Box(Modifier.fillMaxSize().background(Color.Black).padding(28.dp).offset(shift.first.dp, shift.second.dp), Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             T(now.format(DateTimeFormatter.ofPattern("HH:mm")), 104.sp, grey, FontWeight.Thin, spacing = (-3).sp)
-            T(now.format(DateTimeFormatter.ofPattern("EEEE, d. MMMM", Locale.GERMAN)), 18.sp, low)
+            T(now.format(DateTimeFormatter.ofPattern(if (Lang.code == "de") "EEEE, d. MMMM" else "EEEE, d MMMM", Lang.locale)), 18.sp, low)
             Spacer(Modifier.height(18.dp))
-            w?.let { Row(verticalAlignment = Alignment.CenterVertically) { Icon(it.kind, 22.dp, low); Spacer(Modifier.width(9.dp)); T("${it.temp}°  ${it.text}", 18.sp, low) } }
+            w?.let { Row(verticalAlignment = Alignment.CenterVertically) { Icon(it.kind, 22.dp, low); Spacer(Modifier.width(9.dp)); T("${it.temp}°  ${tr(it.text)}", 18.sp, low) } }
             timers.firstOrNull()?.let { t ->
                 Spacer(Modifier.height(14.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {

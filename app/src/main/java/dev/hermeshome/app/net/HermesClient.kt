@@ -42,7 +42,7 @@ object Net {
             else -> "ws://$s"
         }
         val u = URI(s)
-        return if (u.port == -1 && u.scheme == "ws") s.replaceFirst(u.host, u.host + ":8655") else s
+        return if (u.port == -1 && u.scheme == "ws") s.replaceFirst(u.host, u.host + ":8657") else s
     }
 }
 
@@ -62,6 +62,10 @@ object HermesClient {
     @Volatile private var generation = 0
     private var attempt = 0
 
+    /** The server (or, for older setups, the plugin) without a path. */
+    fun base(): String? = runCatching { Net.wsUrl(Prefs.hermesUrl).let { s -> val u = URI(s); s.substringBefore(u.rawPath.ifEmpty { "\u0000" } .takeIf { it.length > 1 } ?: "\u0000").trimEnd('/') } }.getOrNull()
+    fun httpBase(): String? = base()?.replaceFirst("ws", "http")
+
     /** Starts pairing if a code is given, otherwise logs in with the device key. */
     @Synchronized fun connect(code: String? = null, onPaired: ((String?) -> Unit)? = null) {
         val gen = ++generation
@@ -70,7 +74,7 @@ object HermesClient {
         if (Prefs.hermesUrl.isEmpty() || (code == null && Prefs.deviceId.isEmpty())) { Hub.link.value = Link.NONE; return }
         Hub.link.value = Link.CONNECTING
         Hub.scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val url = runCatching { Net.wsUrl(Prefs.hermesUrl) }.getOrNull()
+            val url = base()?.let { "$it/display" }
             if (url == null || !Net.allowed(url)) {
                 Hub.link.value = Link.DENIED
                 Hub.linkInfo.value = "Adresse ungültig oder unverschlüsselt außerhalb des Heimnetzes"
@@ -94,8 +98,14 @@ object HermesClient {
 
     fun online() = Hub.link.value == Link.ONLINE
 
+    /** Introduces this device; repeated when its abilities change. */
+    fun hello() {
+        if (online()) runCatching { send(JSONObject().put("type", "hello").put("actions", JSONArray(listener?.actions() ?: emptyList<String>()))
+            .put("caps", dev.hermeshome.app.device.Caps.json()).put("people", dev.hermeshome.app.device.Caps.people())) }
+    }
+
     fun utter(text: String, speaker: Speaker): Boolean =
-        online() && send(JSONObject().put("type", "utterance").put("id", UUID.randomUUID().toString()).put("text", text).put("speaker", speaker.json()))
+        online() && send(JSONObject().put("type", "utterance").put("id", UUID.randomUUID().toString()).put("text", text).put("lang", dev.hermeshome.app.core.Lang.code).put("speaker", speaker.json()))
 
     /** Asks for a fresh voice server ticket; the answer arrives as "voice". */
     fun askTicket(): Boolean = online() && send(JSONObject().put("type", "ticket"))
@@ -129,7 +139,7 @@ object HermesClient {
                     Hub.link.value = Link.ONLINE
                     Hub.linkInfo.value = ""
                     Hub.note("Hermes verbunden")
-                    webSocket.send(JSONObject().put("type", "hello").put("actions", JSONArray(listener?.actions() ?: emptyList<String>())).toString())
+                    hello()
                     report(null)
                 }
                 "denied" -> {
@@ -171,7 +181,7 @@ object HermesClient {
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (stale()) return
             Hub.link.value = Link.OFFLINE
-            Hub.linkInfo.value = t.message ?: t.javaClass.simpleName
+            Hub.linkInfo.value = if (response?.code == 503) "Server da, aber Hermes ist nicht verbunden" else t.message ?: t.javaClass.simpleName
             report("Nicht erreichbar: ${Hub.linkInfo.value}")
             if (code == null) retry(gen)
         }

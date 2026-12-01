@@ -6,6 +6,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Process
 import dev.hermeshome.app.core.Hub
+import dev.hermeshome.app.core.Lang
 import dev.hermeshome.app.core.Prefs
 import dev.hermeshome.app.ui.MainActivity
 import dev.hermeshome.app.voice.Models
@@ -20,6 +21,8 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        Lang.load(this)
+        dev.hermeshome.app.device.Caps.app = this
         models = Models(this)
         people = People(this)
         Thread.setDefaultUncaughtExceptionHandler { t, e ->

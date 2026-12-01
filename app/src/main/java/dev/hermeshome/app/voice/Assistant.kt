@@ -2,6 +2,8 @@ package dev.hermeshome.app.voice
 
 import android.content.Context
 import dev.hermeshome.app.core.Hub
+import dev.hermeshome.app.core.Lang
+import dev.hermeshome.app.core.tr
 import dev.hermeshome.app.core.Link
 import dev.hermeshome.app.core.Phase
 import dev.hermeshome.app.core.Prefs
@@ -19,7 +21,6 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /** Conversation logic: local commands first, then Home Assistant, then Hermes. */
 class Assistant(private val ctx: Context, private val engine: () -> VoiceEngine?, private val speech: Speech, private val actions: Actions, private val people: People) :
@@ -70,16 +71,16 @@ class Assistant(private val ctx: Context, private val engine: () -> VoiceEngine?
 
     /** Talking over the answer works by text as well, unless the answer itself contains the wake word. */
     private fun guardOwnVoice(text: String) {
-        if (text.contains(Prefs.wakePhrase.trim().substringAfterLast(' '), true)) engine()?.ownVoice = true
+        if (Wake.mentions(text)) engine()?.ownVoice = true
     }
 
     /** Entry point for voice and for typed text. */
     fun handle(text: String, sp: Speaker) {
         speaker = sp
         askedByVoice = true
-        val it = Intent.parse(text)
+        val it = Intent.parse(text, Lang.code)
         if (it == Intent.Stop) return stopAll()
-        if (!Prefs.allowGuests && sp.level != "sure" && people.list.value.isNotEmpty()) return answer("Ich habe deine Stimme nicht erkannt.")
+        if (!Prefs.allowGuests && sp.level != "sure" && people.list.value.isNotEmpty()) return answer(tr("Ich habe deine Stimme nicht erkannt."))
         if (it != null) { val a = local(it); if (a != null) { if (a.isNotEmpty()) answer(a) else done(); return } }
         Hub.scope.launch {
             if (Prefs.haLocalFirst && Hub.ha.value == Link.ONLINE && text.split(' ').size <= 12) {
@@ -100,16 +101,16 @@ class Assistant(private val ctx: Context, private val engine: () -> VoiceEngine?
         if (!HermesClient.utter(text, sp)) {
             turnActive = false
             answer(when (Hub.link.value) {
-                Link.NONE -> "Ich bin noch nicht mit Hermes verbunden."
-                Link.DENIED -> "Hermes hat dieses Gerät abgelehnt."
-                else -> "Hermes ist gerade nicht erreichbar."
+                Link.NONE -> tr("Ich bin noch nicht mit Hermes verbunden.")
+                Link.DENIED -> tr("Hermes hat dieses Gerät abgelehnt.")
+                else -> tr("Hermes ist gerade nicht erreichbar.")
             })
             return
         }
         watchdog?.cancel()
         watchdog = Hub.scope.launch {
             delay(12_000)
-            if (turnActive && !muted && Hub.voice.value.reply.isEmpty()) { Hub.poke(); speech.say("Einen Moment, ich bin noch dran.") }
+            if (turnActive && !muted && Hub.voice.value.reply.isEmpty()) { Hub.poke(); speech.say(tr("Einen Moment, ich bin noch dran.")) }
             delay(170_000)
             if (turnActive && Hub.voice.value.phase == Phase.THINKING) { turnActive = false; done() }
         }
@@ -230,7 +231,7 @@ class Assistant(private val ctx: Context, private val engine: () -> VoiceEngine?
     }
 
     override fun onStep(text: String) { if (!muted) { Hub.poke(); Hub.voice { it.copy(step = text) } } }
-    private val silent = setOf("screen_off", "status", "settings_get", "settings_set", "notifications_list", "apps_list", "bluetooth_list", "timer_list", "volume_set", "dnd_set")
+    private val silent = setOf("screen_off", "status", "settings_get", "settings_set", "app_update", "notifications_list", "apps_list", "bluetooth_list", "timer_list", "volume_set", "dnd_set")
     override suspend fun onCall(action: String, args: JSONObject): JSONObject { if (action !in silent) Hub.poke(); return actions.run(action, args, speaker) }
     override fun actions(): List<String> = actions.names()
 
@@ -238,29 +239,29 @@ class Assistant(private val ctx: Context, private val engine: () -> VoiceEngine?
 
     private fun local(i: Intent): String? = when (i) {
         Intent.Stop -> null
-        Intent.Time -> "Es ist " + LocalTime.now().let { if (it.minute == 0) "${it.hour} Uhr." else "${it.hour} Uhr ${it.minute}." }
-        Intent.Date -> "Heute ist " + LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, 'der' d. MMMM", Locale.GERMAN)) + "."
-        is Intent.Timer -> { Timers.add(i.seconds, i.label); (if (i.label.isEmpty()) "Timer" else "${i.label}-Timer") + " auf ${spoken(i.seconds)} gestellt." }
-        is Intent.CancelTimer -> { val n = Timers.cancel(i.label); if (n == 0) "Es läuft kein Timer." else if (n == 1) "Timer gelöscht." else "$n Timer gelöscht." }
+        Intent.Time -> LocalTime.now().let { if (Lang.code == "de") "Es ist " + (if (it.minute == 0) "${it.hour} Uhr." else "${it.hour} Uhr ${it.minute}.") else tr("Es ist {0}.", "%d:%02d".format(it.hour, it.minute)) }
+        Intent.Date -> tr("Heute ist {0}.", LocalDate.now().format(DateTimeFormatter.ofPattern(if (Lang.code == "de") "EEEE, 'der' d. MMMM" else "EEEE, d MMMM", Lang.locale)))
+        is Intent.Timer -> { Timers.add(i.seconds, i.label); if (i.label.isEmpty()) tr("Timer auf {0} gestellt.", spoken(i.seconds)) else tr("{0}-Timer auf {1} gestellt.", i.label, spoken(i.seconds)) }
+        is Intent.CancelTimer -> { val n = Timers.cancel(i.label); if (n == 0) tr("Es läuft kein Timer.") else if (n == 1) tr("Timer gelöscht.") else tr("{0} Timer gelöscht.", n) }
         Intent.TimerLeft -> Timers.list.value.filter { it.kind == "timer" }.let { l ->
-            if (l.isEmpty()) "Es läuft kein Timer." else l.joinToString(" ") { t -> (if (t.label.isEmpty()) "Noch " else "${t.label}: noch ") + spoken(maxOf(1, (t.at - System.currentTimeMillis()) / 1000)) + "." }
+            if (l.isEmpty()) tr("Es läuft kein Timer.") else l.joinToString(" ") { t -> (if (t.label.isEmpty()) "" else "${t.label}: ") + tr("Noch {0}.", spoken(maxOf(1, (t.at - System.currentTimeMillis()) / 1000))) }
         }
-        is Intent.Alarm -> { val at = Timers.alarm(i.hour, i.minute, i.tomorrow); "Wecker auf " + (if (i.minute == 0) "${i.hour} Uhr" else "${i.hour} Uhr ${i.minute}") + (if (Timers.isTomorrow(at)) " morgen" else "") + " gestellt." }
+        is Intent.Alarm -> { val at = Timers.alarm(i.hour, i.minute, i.tomorrow); tr(if (Timers.isTomorrow(at)) "Wecker auf morgen {0} gestellt." else "Wecker auf {0} gestellt.", if (Lang.code != "de") "%d:%02d".format(i.hour, i.minute) else if (i.minute == 0) "${i.hour} Uhr" else "${i.hour} Uhr ${i.minute}") }
         is Intent.Volume -> actions.volume(i.percent, i.delta).let { "" }
         is Intent.Brightness -> actions.brightness(i.percent, i.delta).let { "" }
         is Intent.Media -> if (actions.media(i.action)) "" else if (i.action == "pause") "" else null
         Intent.ScreenOff -> { DisplayControl.force(Screen.BLACK); "" }
         Intent.Dashboard -> { actions.goHome(); "" }
-        Intent.WhoAmI -> when (speaker.level) { "sure" -> "Du bist ${speaker.name}."; "likely" -> "Ich glaube, du bist ${speaker.name}, aber ich bin mir nicht sicher."; else -> "Ich erkenne deine Stimme nicht." }
-        Intent.MicOff -> { Prefs.micEnabled = false; engine()?.applyAudioSettings(); "Das Mikrofon ist jetzt aus. Tippe auf das Mikrofon, um es wieder einzuschalten." }
+        Intent.WhoAmI -> when (speaker.level) { "sure" -> tr("Du bist {0}.", speaker.name); "likely" -> tr("Ich glaube, du bist {0}, aber ich bin mir nicht sicher.", speaker.name); else -> tr("Ich erkenne deine Stimme nicht.") }
+        Intent.MicOff -> { Prefs.micEnabled = false; engine()?.applyAudioSettings(); tr("Das Mikrofon ist jetzt aus. Tippe auf das Mikrofon, um es wieder einzuschalten.") }
     }
 
     private fun spoken(sec: Long): String {
         val h = sec / 3600; val m = sec % 3600 / 60; val s = sec % 60
         return listOfNotNull(
-            h.takeIf { it > 0 }?.let { if (it == 1L) "eine Stunde" else "$it Stunden" },
-            m.takeIf { it > 0 }?.let { if (it == 1L) "eine Minute" else "$it Minuten" },
-            s.takeIf { it > 0 && h == 0L }?.let { if (it == 1L) "eine Sekunde" else "$it Sekunden" },
-        ).joinToString(" und ")
+            h.takeIf { it > 0 }?.let { if (it == 1L) tr("eine Stunde") else tr("{0} Stunden", it) },
+            m.takeIf { it > 0 }?.let { if (it == 1L) tr("eine Minute") else tr("{0} Minuten", it) },
+            s.takeIf { it > 0 && h == 0L }?.let { if (it == 1L) tr("eine Sekunde") else tr("{0} Sekunden", it) },
+        ).joinToString(tr(" und "))
     }
 }

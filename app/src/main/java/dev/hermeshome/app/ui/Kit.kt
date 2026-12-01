@@ -46,6 +46,7 @@ import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import dev.hermeshome.app.core.Prefs
+import dev.hermeshome.app.core.tr
 
 object C {
     val text = Color(0xFFF5F5F7)
@@ -94,7 +95,7 @@ fun prefs(): Prefs { Prefs.version.collectAsState().value; return Prefs }
 
 @Composable
 fun T(s: String, size: TextUnit = 16.sp, color: Color = C.text, weight: FontWeight = FontWeight.Normal, modifier: Modifier = Modifier, lines: Int = Int.MAX_VALUE, align: TextAlign = TextAlign.Start, spacing: TextUnit = TextUnit.Unspecified) =
-    BasicText(s, modifier, TextStyle(color = color, fontSize = size, fontWeight = weight, textAlign = align, letterSpacing = spacing, lineHeight = size * 1.28f), maxLines = lines, overflow = TextOverflow.Ellipsis)
+    BasicText(tr(s), modifier, TextStyle(color = color, fontSize = size, fontWeight = weight, textAlign = align, letterSpacing = spacing, lineHeight = size * 1.28f), maxLines = lines, overflow = TextOverflow.Ellipsis)
 
 /** Liquid glass surface: refraction on Android 13+, blur on 12, plain on request. */
 @Composable

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.0 – 2026-12-01
+
+- The server is the center between displays and Hermes: displays need only its address, Hermes opens no port
+- Recognition and speech on NVIDIA cards (`-cuda` image), chosen by measuring at the start; made for 4 GB cards such as the GTX 1050 Ti
+- `install.sh` for VMs and bare metal, `proxmox-vm.sh` for Proxmox with the card passed through
+- One conversation with your chats (Telegram and others): link a person to a chat in the web UI. The setup now uses the profile you chat with; a separate profile is optional
+- Hermes commands by voice (model, reasoning, new conversation and more) for people who may
+- Wake words: ten presets and your own, several at once, with or without "hey"
+- German and English app, German/English/French/Spanish wake word models, language per display
+- Who does recognition, speech and speaker recognition is chosen by ability or set per display
+- App updates over the server, silent with root; only with the same signature
+- Web UI: people, graphics card, app updates, abilities, more settings
+
+Coming from 0.3.0: run `setup.py apply` of the new package. Displays paired with the plugin directly keep working; to use the server for everything enter its address (port 8657) in the app. A separate profile `home` stays in use if you pass `--profile home`.
+
 ## 0.3.0 – 2026-12-01
 
 - Web UI in the server: see, add, rename, configure and remove displays, announcements, volume, brightness, media, restart, server state and log (English and German)

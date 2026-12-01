@@ -41,7 +41,7 @@ class Speech(ctx: Context, private val onIdle: () -> Unit) {
                 val s = synth
                 if (p.gen != generation) { finishOne(p.gen); continue }
                 val t = System.nanoTime()
-                val far = VoiceServer.tts(p.text, Prefs.ttsVoice, Prefs.ttsSpeed, Prefs.ttsSteps)
+                val far = if (VoiceServer.doesTts(s?.perSecond)) VoiceServer.tts(p.text, Prefs.ttsVoice, Prefs.ttsSpeed, Prefs.ttsSteps) else null
                 if (p.gen != generation) { finishOne(p.gen); continue }
                 if (far != null) {
                     Hub.note("TTS Server ${"%.1f".format((System.nanoTime() - t) / 1e9)} s für ${"%.1f".format(far.first.size.toDouble() / far.second)} s Ton")

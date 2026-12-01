@@ -10,7 +10,7 @@ class LiveStt(models: Models) {
     private val rec: OnlineRecognizer
 
     init {
-        val d = models.folder("kroko")
+        val d = models.folder(models.wake())
         fun f(n: String) = File(d, n).path
         rec = OnlineRecognizer(config = OnlineRecognizerConfig(
             featConfig = FeatureConfig(RATE, 80),
@@ -92,10 +92,13 @@ class Synth(models: Models) {
         autoSteps = when { rtf > 0.85 -> maxOf(2, autoSteps - 1); rtf < 0.4 -> minOf(6, autoSteps + 1); else -> autoSteps }
     }
 
+    /** Seconds of work per second of audio at good quality. */
+    val perSecond: Double get() = first
+
     /** More steps than this device can do in real time would make the voice stutter. */
     fun limit(steps: Int): Int = if (first <= 0) steps else steps.coerceAtMost(maxOf(2, (5 * 0.9 / first).toInt()))
 
-    fun run(text: String, voice: Int, steps: Int, speed: Float, lang: String = "de"): FloatArray =
+    fun run(text: String, voice: Int, steps: Int, speed: Float, lang: String = dev.hermeshome.app.core.Lang.code): FloatArray =
         tts.generateWithConfig(text, GenerationConfig(sid = voice.coerceIn(0, maxOf(0, voices - 1)), numSteps = steps, speed = speed, extra = mapOf("lang" to lang))).samples
 }
 

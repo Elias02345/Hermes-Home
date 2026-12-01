@@ -50,7 +50,7 @@ object Root {
         val failed = ArrayList<String>()
         fun step(name: String, cmd: String) { if (sh(cmd) == null) { failed += name; Hub.note("Root-Schritt fehlgeschlagen: $name") } }
         for (perm in listOf("RECORD_AUDIO", "POST_NOTIFICATIONS", "BLUETOOTH_CONNECT", "WRITE_SECURE_SETTINGS")) step(perm, "pm grant $pkg android.permission.$perm || true")
-        for (op in listOf("SYSTEM_ALERT_WINDOW", "WRITE_SETTINGS", "TURN_SCREEN_ON", "SCHEDULE_EXACT_ALARM")) step(op, "appops set $pkg $op allow || true")
+        for (op in listOf("SYSTEM_ALERT_WINDOW", "WRITE_SETTINGS", "REQUEST_INSTALL_PACKAGES", "TURN_SCREEN_ON", "SCHEDULE_EXACT_ALARM")) step(op, "appops set $pkg $op allow || true")
         step("Akku-Optimierung", "dumpsys deviceidle whitelist +$pkg")
         step("Benachrichtigungen", "cmd notification allow_listener $lis")
         step("Nicht stören", "cmd notification allow_dnd $pkg || true")

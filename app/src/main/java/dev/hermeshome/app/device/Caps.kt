@@ -1,0 +1,36 @@
+package dev.hermeshome.app.device
+
+import android.app.ActivityManager
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorManager
+import android.os.Build
+import dev.hermeshome.app.App
+import dev.hermeshome.app.BuildConfig
+import dev.hermeshome.app.core.Lang
+import dev.hermeshome.app.core.Prefs
+import dev.hermeshome.app.net.VoiceServer
+import dev.hermeshome.app.voice.VoiceService
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** What this device is and can do; the server shows it and Hermes plans with it. */
+object Caps {
+    lateinit var app: App
+
+    fun json(): JSONObject {
+        val mem = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
+        val sensors = app.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val s = VoiceService.instance
+        val synth = s?.speech?.synth
+        return JSONObject().put("ram", mem.totalMem / 1_000_000).put("cores", Runtime.getRuntime().availableProcessors()).put("soc", if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.HARDWARE)
+            .put("model", "${Build.MANUFACTURER} ${Build.MODEL}").put("android", Build.VERSION.RELEASE).put("app", BuildConfig.VERSION_NAME)
+            .put("root", Prefs.rootOk).put("control", ControlService.instance != null).put("light", sensors.getDefaultSensor(Sensor.TYPE_LIGHT) != null)
+            .put("lang", Lang.code).put("wake", Prefs.wakeWords).put("models", JSONArray(listOf(app.models.wake(), "supertonic", "speaker", "parakeet").filter { app.models.has(it) }))
+            .put("tts", synth?.perSecond ?: JSONObject.NULL).put("stt", s?.engine?.bigTime?.takeIf { it > 0 } ?: JSONObject.NULL)
+            .put("does", JSONObject().put("stt", if (VoiceServer.doesStt()) "server" else "device").put("tts", if (VoiceServer.doesTts(synth?.perSecond)) "server" else "device")
+                .put("speaker", if (VoiceServer.doesSpeaker(app.models.has("speaker"))) "server" else "device"))
+    }
+
+    fun people() = JSONArray(app.people.list.value.map { JSONObject().put("id", it.id).put("name", it.name) })
+}

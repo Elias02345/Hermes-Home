@@ -39,6 +39,7 @@ import dev.hermeshome.app.voice.RATE
 import dev.hermeshome.app.voice.Speech
 import dev.hermeshome.app.voice.VoiceEngine
 import dev.hermeshome.app.voice.VoiceService
+import dev.hermeshome.app.voice.Wake
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -123,7 +124,7 @@ fun PermissionsBlock(onMic: () -> Unit) {
         busy = true; result = "Bitte die Magisk-Anfrage bestätigen."
         scope.launch {
             val r = withContext(Dispatchers.IO) { if (!Root.ask()) { why = Root.denial(); null } else Root.provision(c, true) }
-            result = if (r == null) "$why" else if (r.isEmpty()) "Fertig." else "Fertig, außer: ${r.joinToString()}"
+            result = if (r == null) "$why" else if (r.isEmpty()) "Fertig." else tr("Fertig, außer: {0}", r.joinToString())
             busy = false
         }
     }, Modifier.fillMaxWidth(), primary = true, enabled = !busy)
@@ -144,16 +145,16 @@ fun ModelsBlock() {
     val p by m.progress.collectAsState()
     val req = m.required(); val ready = m.ready() && !p.running
     fun load(groups: List<String>) { Hub.scope.launch { if (m.download(groups)) VoiceService.instance?.modelsChanged() } }
-    RowInfo("Grundmodelle (Deutsch)", if (ready) "geladen" else "${m.megabytes(req.filter { !m.has(it) })} MB", if (ready) C.green else C.orange)
-    RowInfo("Genaue Erkennung", if (m.has("parakeet")) "geladen" else "${m.megabytes(listOf("parakeet"))} MB, optional", if (m.has("parakeet")) C.green else C.dim)
+    RowInfo("Grundmodelle", if (ready) "geladen" else "${m.megabytes(req.filter { !m.has(it) })} MB", if (ready) C.green else C.orange)
+    RowInfo("Genaue Erkennung", if (m.has("parakeet")) "geladen" else tr("{0} MB, optional", m.megabytes(listOf("parakeet"))), if (m.has("parakeet")) C.green else C.dim)
     if (p.running) {
         Box(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))) { Box(Modifier.fillMaxHeight().fillMaxWidth(if (p.total > 0) p.done.toFloat() / p.total else 0f).clip(CircleShape).background(C.blue)) }
-        T("${p.done / 1_000_000} von ${p.total / 1_000_000} MB · ${p.file}", 13.sp, C.dim, lines = 1)
+        T(tr("{0} von {1} MB · {2}", p.done / 1_000_000, p.total / 1_000_000, p.file), 13.sp, C.dim, lines = 1)
     } else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (!ready) Pill("Laden", { load(req) }, primary = true)
         if (!m.has("parakeet")) Pill(if (ready) "Genaue Erkennung laden" else "Alles laden", { load(if (ready) listOf("parakeet") else req + "parakeet") })
     }
-    p.error?.let { T("Fehler: $it. Erneut antippen setzt fort.", 14.sp, C.red) }
+    p.error?.let { T(tr("Fehler: {0}. Erneut antippen setzt fort.", it), 14.sp, C.red) }
     prefs()
     if (Prefs.blockedLoads().isNotEmpty()) {
         T("Beim Laden abgestürzt und deshalb ausgeschaltet: ${Prefs.blockedLoads().joinToString { mapOf("stt" to "Spracherkennung", "big" to "genaue Erkennung", "tts" to "Stimme")[it] ?: it }}", 14.sp, C.red)
@@ -172,8 +173,8 @@ fun HermesBlock(link: Pair<String, String>?, onUsed: () -> Unit = {}) {
     var msg by remember { mutableStateOf("") }
     LaunchedEffect(link) { if (link != null) { if (link.first.isNotEmpty()) url = link.first; code = link.second } }
     RowInfo("Status", when (state) { Link.ONLINE -> "verbunden"; Link.CONNECTING -> "verbindet …"; Link.NONE -> "nicht gekoppelt"; Link.DENIED -> info.ifEmpty { "abgelehnt" }; Link.OFFLINE -> "nicht erreichbar" }, if (state == Link.ONLINE) C.green else C.orange)
-    T("Auf dem Hermes-Host „hermes home-display pair“ ausführen und den Code hier eingeben.", 14.sp, C.dim)
-    Field(url, { url = it }, "Adresse, z. B. 192.168.1.50:8655 oder wss://…", url = true)
+    T("In der Weboberfläche des Servers auf „Display hinzufügen“ tippen und den Code scannen oder hier eingeben.", 14.sp, C.dim)
+    Field(url, { url = it }, "Serveradresse, z. B. 192.168.1.50:8657 oder wss://…", url = true)
     Field(code, { code = it.uppercase() }, "Code, z. B. ABCD-EFGH", url = true)
     Field(name, { name = it }, "Gerätename")
     Field(room, { room = it }, "Raum, z. B. Küche")
@@ -221,8 +222,8 @@ fun PeopleBlock() {
         }
     }
     if (left > 0) {
-        T(READ, 19.sp, C.text)
-        Row(verticalAlignment = Alignment.CenterVertically) { Orb(true, false, level, 54.dp); Spacer(Modifier.width(14.dp)); T("Noch $left s. Lies vor und geh dabei langsam durch den Raum.", 15.sp, C.dim) }
+        T(tr(READ), 19.sp, C.text)
+        Row(verticalAlignment = Alignment.CenterVertically) { Orb(true, false, level, 54.dp); Spacer(Modifier.width(14.dp)); T(tr("Noch {0} s. Lies vor und geh dabei langsam durch den Raum.", left), 15.sp, C.dim) }
     } else {
         T("Die Stimme bleibt verschlüsselt auf diesem Gerät. Aufnahmen werden nicht gespeichert.", 14.sp, C.dim)
         Field(name, { name = it }, "Name")
@@ -238,7 +239,7 @@ fun PeopleBlock() {
                     val all = synchronized(buf) { buf.flatMap { it.asIterable() }.toFloatArray() }
                     val voiced = VoiceEngine.voicedOnly(all)
                     val parts = (0..voiced.size - RATE * 2 step RATE * 2).map { voiced.copyOfRange(it, it + RATE * 2) }
-                    if (parts.size < 6) "Zu wenig Sprache gehört (${voiced.size / RATE} s). Bitte näher und lauter wiederholen."
+                    if (parts.size < 6) tr("Zu wenig Sprache gehört ({0} s). Bitte näher und lauter wiederholen.", voiced.size / RATE)
                     else {
                         val prints = parts.mapNotNull { engine.embed(it) }
                         if (prints.size < 6) return@withContext "Die Stimmerkennung hat nicht geantwortet. Bitte wiederholen."
@@ -246,7 +247,7 @@ fun PeopleBlock() {
                         val mean = FloatArray(prints[0].size) { i -> prints.sumOf { it[i].toDouble() }.toFloat() / prints.size }
                         val good = prints.sortedByDescending { People.cosine(it, mean) }.take(maxOf(6, prints.size * 4 / 5))
                         app.people.enroll(who, good)
-                        "$who ist eingelernt (${good.size} Abschnitte)."
+                        tr("{0} ist eingelernt ({1} Abschnitte).", who, good.size)
                     }
                 }
                 name = ""
@@ -254,6 +255,48 @@ fun PeopleBlock() {
         }, primary = true, enabled = name.isNotBlank())
     }
     if (msg.isNotEmpty()) T(msg, 14.sp, C.dim)
+}
+
+@Composable
+fun LanguageBlock() {
+    val p = prefs(); val c = LocalContext.current
+    val codes = Lang.all.keys.toList()
+    RowChoice("Sprache", Lang.all.values.toList(), codes.indexOf(Lang.code)) {
+        p.language = codes[it]; Lang.load(c); VoiceService.instance?.modelsChanged()
+    }
+    T("Für Anzeige, Spracherkennung und Stimme. Danach unter „Sprachmodelle“ das passende Modell laden.", 13.sp, C.faint)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun WakeBlock() {
+    val p = prefs()
+    val on = p.wakeWords.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    var own by remember { mutableStateOf("") }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        (Wake.presets + on.filter { it !in Wake.presets }).forEach { w ->
+            val sel = w in on
+            Box(Modifier.clip(CircleShape).background(if (sel) C.blue else Color.White.copy(alpha = 0.10f)).press { val n = if (sel) on - w else on + w; if (n.isNotEmpty()) p.wakeWords = n.joinToString(",") }.padding(16.dp, 9.dp)) {
+                T(w.replaceFirstChar(Char::uppercase), 15.sp, if (sel) Color(0xFF05070D) else C.text, FontWeight.Medium)
+            }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Field(own, { own = it }, "Eigenes Wort", Modifier.weight(1f))
+        Spacer(Modifier.width(10.dp))
+        Pill("Hinzufügen", { val w = own.trim().lowercase().filter { it.isLetter() || it == ' ' }; if (w.length >= 3) { p.wakeWords = (on + w).distinct().joinToString(","); own = "" } }, enabled = own.trim().length >= 3)
+    }
+    RowSwitch("Name allein genügt", p.wakeBare, "Am Satzanfang, ohne „Hey“: „Computer, Licht an“") { p.wakeBare = it }
+}
+
+@Composable
+private fun PlaceBlock() {
+    val p = prefs()
+    val keys = listOf("auto", "device", "server"); val names = listOf("Auto", "Gerät", "Server")
+    RowChoice("Spracherkennung", names, keys.indexOf(p.placeStt)) { p.placeStt = keys[it] }
+    RowChoice("Stimme", names, keys.indexOf(p.placeTts)) { p.placeTts = keys[it] }
+    RowChoice("Wer spricht", names, keys.indexOf(p.placeSpeaker)) { p.placeSpeaker = keys[it] }
+    T("Auto nimmt, was schneller ist. Wake-Word und Wiedergabe laufen immer auf dem Gerät.", 13.sp, C.faint)
 }
 
 // ---- setup ----
@@ -270,7 +313,7 @@ fun Setup(link: Pair<String, String>?, onDone: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) { Orb(false, false, 0f, 72.dp); Spacer(Modifier.width(16.dp)); T(titles[step], 34.sp, C.text, FontWeight.Bold) }
             Spacer(Modifier.height(20.dp))
             when (step) {
-                0 -> { T("Dieses Gerät wird zum Sprachassistenten. Dafür braucht die App ein paar Rechte.", 17.sp, C.dim); Spacer(Modifier.height(16.dp)); Group("Rechte") { PermissionsBlock { VoiceService.start(c) } } }
+                0 -> { Group("Sprache") { LanguageBlock() }; Group("Aktivierungswort") { WakeBlock() }; T("Dieses Gerät wird zum Sprachassistenten. Dafür braucht die App ein paar Rechte.", 17.sp, C.dim); Spacer(Modifier.height(16.dp)); Group("Rechte") { PermissionsBlock { VoiceService.start(c) } } }
                 2 -> { T(if (VoiceServer.state.collectAsState().value == Link.ONLINE) "Der Sprachserver übernimmt Erkennung und Stimme. Hier reicht das kleine Modell für das Wake-Word; die übrigen sind der Ersatz, falls er ausfällt." else "Alles läuft auf dem Gerät. Die Modelle werden einmal geladen und geprüft.", 17.sp, C.dim); Spacer(Modifier.height(16.dp)); Group("Modelle") { ModelsBlock() } }
                 1 -> Group("Kopplung") { HermesBlock(link) }
                 3 -> Group("Optional") { HomeAssistantBlock() }
@@ -306,11 +349,13 @@ fun Settings(link: Pair<String, String>?, onLinkUsed: () -> Unit, onBack: () -> 
                 RowSwitch("Gäste dürfen sprechen", p.allowGuests, "Ohne private Daten und nur harmlose Aktionen") { p.allowGuests = it }
                 RowSlider("Strenge der Stimmerkennung", p.speakerStrict, 0.4f, 0.75f, { "%.2f".format(it) }) { p.speakerStrict = it }
             }
+            Group("Sprache", "wave") { LanguageBlock() }
+            Group("Aufgaben", "link") { PlaceBlock() }
             Group("Zuhören", "mic") {
                 RowSwitch("Mikrofon", p.micEnabled) { p.micEnabled = it; VoiceService.instance?.engine?.applyAudioSettings() }
                 RowSlider("Wake-Word-Schwelle", p.wakeThreshold, 0.2f, 0.9f, { "%.2f".format(it) }) { p.wakeThreshold = it }
-                RowSwitch("Wake-Word auch im Text erkennen", p.textWake, "Für deutsche Aussprache und eigene Wörter") { p.textWake = it }
-                Field(p.wakePhrase, { p.wakePhrase = it.lowercase() }, "Wake-Word, z. B. hey hermes")
+                RowSwitch("Wake-Word auch im Text erkennen", p.textWake, "Für alle Wörter außer „Hey Hermes“ nötig") { p.textWake = it }
+                WakeBlock()
                 RowSlider("Nachfragen ohne Wake-Word", p.followUpSec.toFloat(), 0f, 15f, { if (it < 1) "aus" else "${it.toInt()} s" }) { p.followUpSec = it.toInt() }
                 RowSlider("Pause bis zum Satzende", p.endSilenceMs.toFloat(), 400f, 1600f, { "%.1f s".format(it / 1000) }) { p.endSilenceMs = it.toInt() }
                 RowChoice("Mikrofonquelle", listOf("Erkennung", "Gespräch", "Roh"), when (p.micSource) { 7 -> 1; 1 -> 2; else -> 0 }) { p.micSource = listOf(6, 7, 1)[it]; VoiceService.instance?.engine?.applyAudioSettings() }
@@ -336,14 +381,14 @@ fun Settings(link: Pair<String, String>?, onLinkUsed: () -> Unit, onBack: () -> 
                 RowSlider("Schwarz nach", p.blackAfterMin.toFloat(), 1f, 120f, { "${it.toInt()} min" }) { p.blackAfterMin = it.toInt() }
                 RowSlider("Dunkel unter", p.darkLux, 0f, 30f, { "${it.toInt()} lx (jetzt ${Hub.lux.value.toInt()})" }) { p.darkLux = it }
                 RowSwitch("Rote Uhr bei Nacht", p.nightClock) { p.nightClock = it }
-                RowSwitch("Panel nach ${p.panelOffMin} min ganz ausschalten", p.panelOffByRoot, "Braucht Root") { p.panelOffByRoot = it }
+                RowSwitch(tr("Panel nach {0} min ganz ausschalten", p.panelOffMin), p.panelOffByRoot, "Braucht Root") { p.panelOffByRoot = it }
                 RowChoice("Ausrichtung", listOf("Frei", "Hoch", "Quer"), p.landscapeLock) { p.landscapeLock = it }
                 Field(p.weatherPlace, { p.weatherPlace = it }, "Ort für das Wetter (über Open-Meteo)")
             }
             Group("Gerät", "battery") {
                 val b = Charger.state
-                RowInfo("Akku", "${b.level} %, ${b.temp} °C${if (b.charging) ", lädt" else ""}")
-                RowSwitch("Ladelimit", p.chargeLimit, if (Charger.info.isEmpty()) "Hält ${p.chargeMin}–${p.chargeMax} %, braucht Root" else Charger.info) { p.chargeLimit = it; if (it && !p.rootOk) Hub.scope.launch(Dispatchers.IO) { Root.ask() } }
+                RowInfo("Akku", "${b.level} %, ${b.temp} °C${if (b.charging) ", " + tr("lädt") else ""}")
+                RowSwitch("Ladelimit", p.chargeLimit, if (Charger.info.isEmpty()) tr("Hält {0}–{1} %, braucht Root", p.chargeMin, p.chargeMax) else Charger.info) { p.chargeLimit = it; if (it && !p.rootOk) Hub.scope.launch(Dispatchers.IO) { Root.ask() } }
                 RowSlider("Obergrenze", p.chargeMax.toFloat(), 40f, 90f, { "${it.toInt()} %" }) { p.chargeMax = it.toInt(); p.chargeMin = minOf(p.chargeMin, p.chargeMax - 10) }
                 RowSwitch("Hermes darf das Gerät bedienen", p.agentControl) { p.agentControl = it }
                 Field(p.blockedApps, { p.blockedApps = it }, "Gesperrte Apps (Paketnamen, Komma)", url = true)
@@ -360,7 +405,7 @@ fun Settings(link: Pair<String, String>?, onLinkUsed: () -> Unit, onBack: () -> 
     }
 }
 
-private fun demo() { val s: Speech = VoiceService.instance?.speech ?: return; s.stop(); s.say("Hallo, ich bin Hermes. So klinge ich auf diesem Gerät.") }
+private fun demo() { val s: Speech = VoiceService.instance?.speech ?: return; s.stop(); s.say(tr("Hallo, ich bin Hermes. So klinge ich auf diesem Gerät.")) }
 
 @Composable
 private fun FavoritesPicker() {

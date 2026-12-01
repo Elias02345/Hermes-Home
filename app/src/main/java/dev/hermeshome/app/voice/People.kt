@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.UUID
 
 /** Enrolled voices. Only embeddings are kept, encrypted on the device; recordings are never stored. */
 class People(ctx: Context) {
@@ -21,7 +20,7 @@ class People(ctx: Context) {
         val a = JSONArray(String(Vault.openBytes(file.readBytes())))
         (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
             val p = o.getJSONArray("prints")
-            Person(o.getString("id"), o.getString("name"), o.getLong("color"), (0 until p.length()).map { i -> p.getJSONArray(i).let { v -> FloatArray(v.length()) { v.getDouble(it).toFloat() } } })
+            Person(idOf(o.getString("name")), o.getString("name"), o.getLong("color"), (0 until p.length()).map { i -> p.getJSONArray(i).let { v -> FloatArray(v.length()) { v.getDouble(it).toFloat() } } })
         }
     }.getOrDefault(emptyList())
 
@@ -35,7 +34,7 @@ class People(ctx: Context) {
 
     @Synchronized fun enroll(name: String, prints: List<FloatArray>) {
         val old = list.value.firstOrNull { it.name.equals(name, true) }
-        val p = Person(old?.id ?: UUID.randomUUID().toString().take(8), name, old?.color ?: COLORS[list.value.size % COLORS.size], prints)
+        val p = Person(idOf(name), name, old?.color ?: COLORS[list.value.size % COLORS.size], prints)
         list.value = list.value.filter { it.id != p.id } + p
         save()
     }
@@ -52,6 +51,9 @@ class People(ctx: Context) {
 
     companion object {
         val COLORS = listOf(0xFF5AC8FA, 0xFFFF7AA8, 0xFF8BE28B, 0xFFFFB547, 0xFFAF7BFF, 0xFFFF6B5E, 0xFF4DD6C1, 0xFFE4E36A)
+
+        /** The same name is the same person on every display in the house. */
+        fun idOf(name: String): String = name.trim().lowercase().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss").replace(Regex("[^a-z0-9]+"), "-").trim('-').take(32).ifEmpty { "person" }
 
         fun cosine(a: FloatArray, b: FloatArray): Float { var s = 0f; for (i in a.indices) s += a[i] * b[i]; return s }
 

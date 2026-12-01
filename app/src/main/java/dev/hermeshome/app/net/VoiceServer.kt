@@ -44,11 +44,18 @@ object VoiceServer {
     }
 
     fun online() = Prefs.voiceServer && state.value == Link.ONLINE
+    /** Seconds of work per second of speech on the server. */
+    @Volatile var speed = 1.0; private set
+
+    /** Recognition: the server hears better. Speech: whoever is faster. Who speaks: the device, if it can. */
+    fun doesStt() = online() && Prefs.placeStt != "device"
+    fun doesTts(local: Double?) = online() && when (Prefs.placeTts) { "device" -> local == null; "server" -> true; else -> local == null || local > 0.25 || speed < local }
+    fun doesSpeaker(local: Boolean) = online() && when (Prefs.placeSpeaker) { "device" -> !local; "server" -> true; else -> !local }
 
     /** From Hermes after every login. An address without a host means: same host as Hermes. */
     fun offer(address: String, newTicket: String) {
-        val host = runCatching { URI(Net.wsUrl(Prefs.hermesUrl)).host }.getOrNull() ?: return
-        val full = if (address.startsWith(":")) "ws://$host$address" else address
+        val base = HermesClient.base() ?: return
+        val full = if (address.isEmpty()) base else if (address.startsWith(":")) "ws://${URI(base).host}$address" else address
         val changed = full != url
         url = full; ticket = newTicket
         if (changed || state.value != Link.ONLINE) connect()
@@ -120,7 +127,7 @@ object VoiceServer {
     }
 
     fun stt(): Stt? {
-        if (!online()) return null
+        if (!doesStt()) return null
         val id = ids.getAndIncrement()
         val s = Stt(id)
         open[id] = Call { s.partial = it }
@@ -145,7 +152,7 @@ object VoiceServer {
         if (!online()) return null
         val id = ids.getAndIncrement(); val c = Call()
         open[id] = c
-        if (!send(JSONObject().put("type", "tts").put("id", id).put("text", text).put("voice", voice).put("speed", speed.toDouble()).put("steps", steps))) { open.remove(id); return null }
+        if (!send(JSONObject().put("type", "tts").put("id", id).put("text", text).put("voice", voice).put("speed", speed.toDouble()).put("steps", steps).put("lang", dev.hermeshome.app.core.Lang.code))) { open.remove(id); return null }
         val r = await(id, c, 20_000) ?: return null
         val b = c.pcm.toByteArray()
         val out = FloatArray(b.size / 2) { ((b[2 * it + 1].toInt() shl 8) or (b[2 * it].toInt() and 0xFF)) / 32768f }
@@ -164,6 +171,7 @@ object VoiceServer {
                 "ready" -> {
                     attempt = 0; info = ""
                     Prefs.voiceSeen = true
+                    speed = m.optDouble("speed", 1.0)
                     state.value = Link.ONLINE
                     Hub.note("Sprachserver verbunden (Stimme ${m.optDouble("speed")} s je Sekunde Ton)")
                 }

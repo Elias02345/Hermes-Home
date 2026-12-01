@@ -47,7 +47,9 @@ class Models(private val ctx: Context) {
     fun has(name: String) = group(name).all { File(dir, it.path).length() == it.size }
     fun folder(name: String): File = File(dir, group(name).first().path).let { if ('/' in group(name).first().path) it.parentFile!! else it }
     /** With a voice server this device only needs the small model that hears the wake word. */
-    fun required(): List<String> = if (dev.hermeshome.app.net.VoiceServer.online()) listOf("kroko") else listOf("kroko", "supertonic", "speaker")
+    fun required(): List<String> = if (dev.hermeshome.app.net.VoiceServer.online()) listOf(wake()) else listOf(wake(), "supertonic", "speaker")
+    /** The small model that hears the wake word, in the language of the device. */
+    fun wake(): String = if (dev.hermeshome.app.core.Lang.code == "de") "kroko" else "kroko-" + dev.hermeshome.app.core.Lang.code
     fun ready() = required().all { has(it) }
     fun megabytes(groups: List<String>) = items.filter { it.group in groups }.sumOf { it.size } / 1_000_000
 

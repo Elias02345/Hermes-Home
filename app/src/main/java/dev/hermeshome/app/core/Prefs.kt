@@ -47,6 +47,7 @@ object Prefs {
     fun resetGuards() = sp.edit().apply { listOf("stt", "big", "tts").forEach { remove("guard_$it") } }.apply()
 
     var setupDone by b(false)
+    var language by s() // empty: like the phone
     var modelsSeen by b(false)
 
     // Hermes
@@ -67,9 +68,15 @@ object Prefs {
     var micEnabled by b(true)
     var wakeThreshold by f(0.5f)
     var textWake by b(true)
-    var wakePhrase by s("hey hermes")
+    var wakePhrase by s("hey hermes") // before 0.4: one phrase
+    var wakeWords by s("hermes")
+    var wakeBare by b(true) // the name alone is enough at the start of a sentence
     var bigStt by b(true)
     var voiceServer by b(true)
+    // Who does what: auto, device or server
+    var placeStt by s("auto")
+    var placeTts by s("auto")
+    var placeSpeaker by s("auto")
     var voiceSeen by b(false) // the server answered before; do not load the big models here
     var followUpSec by i(8)
     var endSilenceMs by i(800)

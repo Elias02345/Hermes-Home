@@ -24,6 +24,7 @@ jobs:
       - run: python -W error -m compileall -q hermes-plugin hermes-setup server
       - run: cmp server/models.json app/src/main/assets/models.json
       - run: node --check server/static/app.js
+      - run: shellcheck -S warning install.sh proxmox-vm.sh
       - run: python hermes-setup/build.py hermes-home-setup.zip
       - uses: actions/upload-artifact@v4
         with:
@@ -84,6 +85,16 @@ jobs:
           tags: ${{ steps.tags.outputs.list }}
           build-args: APP_VERSION=${{ github.ref_name }}
           cache-from: type=gha
+      - name: Build and publish for NVIDIA cards
+        if: github.event_name == 'push'
+        uses: docker/build-push-action@v6
+        with:
+          context: server
+          target: cuda
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/elias02345/hermes-home:${{ github.ref_name }}-cuda
+          build-args: APP_VERSION=${{ github.ref_name }}
 
   android:
     runs-on: ubuntu-latest
