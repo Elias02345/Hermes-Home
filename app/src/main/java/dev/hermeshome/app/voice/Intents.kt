@@ -144,6 +144,8 @@ sealed interface Intent {
 
         fun parse(raw: String): Intent? {
             val t = raw.lowercase().replace(Regex("[,.!?]"), " ").replace(Regex("\\b(bitte|mal|doch|denn|jetzt)\\b"), " ").replace(Regex("\\s+"), " ").trim()
+                // "Timer" spoken the English way; the accusative gives it away.
+                .replace(Regex("\\b(einen?|den) (thema|tima)\\b(?=$| auf | für | mit )"), "$1 timer")
             if (t.isEmpty()) return null
             if (Regex("^(stopp?|halt|aufhören|hör auf|sei (still|ruhig|leise)|ruhe|abbrechen|abbruch|schluss|schon gut|vergiss es|nichts|danke|egal)( (danke|hermes))?$").matches(t)) return Stop
             if (Regex("^(wie ?spät ist es|wie viel uhr ist es|was ist die uhrzeit|uhrzeit)$").matches(t)) return Time
@@ -159,7 +161,7 @@ sealed interface Intent {
                 if (Regex("wie (lange|viel zeit)").containsMatchIn(t) && duration(t) == null) return TimerLeft
                 duration(t)?.let { d ->
                     val label = Regex("für (?:die |den |das |meine[n]? )?([a-zäöüß]+)$").find(t)?.groupValues?.get(1)?.takeIf { number(it) == null && !it.startsWith("minute") && !it.startsWith("stunde") && !it.startsWith("sekunde") }
-                        ?: Regex("\\b([a-zäöüß]+)[- ]?timer\\b").find(t)?.groupValues?.get(1)?.takeIf { it !in setOf("einen", "den", "nen", "ein", "neuen", "minuten", "stunden", "sekunden") && number(it) == null }
+                        ?: Regex("\\b([a-zäöüß]+)[- ]?timer\\b").find(t)?.groupValues?.get(1)?.takeIf { it !in setOf("einen", "den", "nen", "ein", "neuen", "stell", "stelle", "stellen", "starte", "starten", "setze", "minuten", "stunden", "sekunden") && number(it) == null }
                         ?: Regex("erinnere mich in .*? (?:an|daran) (.+)$").find(t)?.groupValues?.get(1)
                     return Timer(d, label.orEmpty().replaceFirstChar { it.uppercase() })
                 }

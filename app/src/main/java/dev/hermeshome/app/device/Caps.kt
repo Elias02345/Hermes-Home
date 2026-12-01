@@ -11,6 +11,7 @@ import dev.hermeshome.app.core.Lang
 import dev.hermeshome.app.core.Prefs
 import dev.hermeshome.app.net.VoiceServer
 import dev.hermeshome.app.voice.VoiceService
+import dev.hermeshome.app.voice.Wake
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -25,11 +26,20 @@ object Caps {
         val synth = s?.speech?.synth
         return JSONObject().put("ram", mem.totalMem / 1_000_000).put("cores", Runtime.getRuntime().availableProcessors()).put("soc", if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.HARDWARE)
             .put("model", "${Build.MANUFACTURER} ${Build.MODEL}").put("android", Build.VERSION.RELEASE).put("app", BuildConfig.VERSION_NAME)
+            .put("screen", screen())
             .put("root", Prefs.rootOk).put("control", ControlService.instance != null).put("light", sensors.getDefaultSensor(Sensor.TYPE_LIGHT) != null)
-            .put("lang", Lang.code).put("wake", Prefs.wakeWords).put("models", JSONArray(listOf(app.models.wake(), "supertonic", "speaker", "parakeet").filter { app.models.has(it) }))
+            .put("lang", Lang.code).put("wake", Wake.words().joinToString(",")).put("models", JSONArray(listOf(app.models.wake(), "supertonic", "speaker", "parakeet").filter { app.models.has(it) }))
             .put("tts", synth?.perSecond ?: JSONObject.NULL).put("stt", s?.engine?.bigTime?.takeIf { it > 0 } ?: JSONObject.NULL)
             .put("does", JSONObject().put("stt", if (VoiceServer.doesStt()) "server" else "device").put("tts", if (VoiceServer.doesTts(synth?.perSecond)) "server" else "device")
                 .put("speaker", if (VoiceServer.doesSpeaker(app.models.has("speaker"))) "server" else "device"))
+    }
+
+    /** In CSS pixels, as a page drawn by the agent sees them; "draw" is the room for its content. */
+    private fun screen(): JSONObject {
+        val m = app.resources.displayMetrics
+        val w = (m.widthPixels / m.density).toInt(); val h = (m.heightPixels / m.density).toInt()
+        // Margins, title bar, grip and the bar at the bottom of the dashboard.
+        return JSONObject().put("width", w).put("height", h).put("ratio", (m.density * 100).toInt() / 100.0).put("draw_width", w - 40).put("draw_height", h - 96 - 66 - 30)
     }
 
     fun people() = JSONArray(app.people.list.value.map { JSONObject().put("id", it.id).put("name", it.name) })

@@ -149,7 +149,7 @@ private fun CardTile() {
             if (img != null) Image(img, null, Modifier.fillMaxWidth().heightIn(max = 420.dp).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Fit) else T("Bild wird geladen …", 15.sp, C.faint)
         }
         if (c.kind == "web") AndroidView({ ctx ->
-            WebView(ctx).apply { settings.javaScriptEnabled = true; settings.allowFileAccess = false; settings.allowContentAccess = false; webViewClient = WebViewClient(); setBackgroundColor(0) }
+            WebView(ctx).apply { settings.javaScriptEnabled = true; settings.allowFileAccess = false; settings.allowContentAccess = false; webViewClient = object : WebViewClient() { override fun onRenderProcessGone(v: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { Hub.card.value = null; return true } }; setBackgroundColor(0) }
         }, Modifier.fillMaxWidth().height(440.dp).clip(RoundedCornerShape(18.dp)), onRelease = { it.destroy() }, update = { if (it.tag != c.url) { it.tag = c.url; it.loadUrl(c.url) } })
     }
 }

@@ -56,7 +56,9 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     @Volatile private var request: Kind? = null
     @Volatile private var mode = Mode.WAIT
     /** Set while the assistant talks, so its own voice is not transcribed as a wake phrase. */
+    /** The device says a wake word itself. The end of its own sentence must not count either. */
     @Volatile var ownVoice = false
+        set(v) { if (field && !v) cooldown = maxOf(cooldown, 8); field = v }
 
     fun start() {
         if (alive) return
@@ -94,10 +96,16 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         } finally { settled = true }
     }
 
+    @Volatile private var alone = false
+
+    /** The voice server stays away: from now on this device needs its own second pass. */
+    fun serverGone() { if (!alone) { alone = true; thread(name = "voice-big") { runCatching { Prefs.guarded("big") { loadBig() } } } } }
+
     /** The second pass is only kept when the device is fast enough for it. */
-    private fun loadBig() {
+    @Synchronized private fun loadBig() {
         if (!Prefs.bigStt || !models.has("parakeet") || big != null) return
-        if (Prefs.voiceServer && Prefs.voiceSeen && Prefs.placeStt != "device") { Hub.note("Genauer zweiter Durchgang läuft auf dem Sprachserver"); return }
+        if (dev.hermeshome.app.core.Lang.smallFirst) return
+        if (!alone && Prefs.voiceServer && Prefs.voiceSeen && Prefs.placeStt != "device") { Hub.note("Genauer zweiter Durchgang läuft auf dem Sprachserver"); return }
         val mi = android.app.ActivityManager.MemoryInfo().also { ctx.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(it) }
         if (mi.totalMem < 5_000_000_000L) { Hub.note("Genauer zweiter Durchgang aus: zu wenig RAM"); return }
         val b = BigStt(models)
@@ -186,6 +194,9 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     private var remote: VoiceServer.Stt? = null
     private var remoteShown = ""
     private var wakeSession: LiveStt.Session? = null
+    private var wakeFresh = true
+    private var wakeMid = false
+    private val gain = Gain()
     private var wakeSilence = 0
     private val wakeClip = ArrayList<FloatArray>()
     private var fromText = false
@@ -198,7 +209,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     private var partial = ""
     private var earlySpeaker: Speaker? = null
     private var earlyDone = false
-    private var cooldown = 0
+    @Volatile private var cooldown = 0
 
     private fun handle(x: FloatArray) {
         if (mode != Mode.RECORD) {
@@ -221,30 +232,49 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         if (cooldown > 0) { cooldown--; wake?.feed(short(x)); return }
         val w = wake ?: return
         val score = w.feed(short(x))
-        if (score >= Prefs.wakeThreshold && ready && "hermes" in wakeNames()) { Hub.note("Wake-Word ${"%.2f".format(score)}"); begin(Kind.WAKE); return }
+        if (score >= Prefs.wakeThreshold && ready && "hermes" in wakeNames()) {
+            // Television and music fool the sound model now and then (seen on the S9+), so the words have the last say.
+            if (score >= SURE || heardName()) { Hub.note("Wake-Word ${"%.2f".format(score)}"); begin(Kind.WAKE); return }
+            Hub.note("Wake-Word ${"%.2f".format(score)} verworfen"); cooldown = 12
+            return
+        }
 
         // Second path: recognized text. Catches German pronunciation and custom phrases.
         val l = live
+        if (ownVoice) { wakeSession?.release(); wakeSession = null }
         if (Prefs.textWake && !ownVoice && l != null) {
-            val p = gate?.feed(x) ?: 0f
+            val y = gain.apply(x)
+            val p = gate?.feed(y) ?: 0f
             if (p > 0.5f) wakeSilence = 0 else wakeSilence++
             if (p > 0.5f && wakeSession == null) {
                 wakeSession = l.session()
                 wakeClip.clear()
-                ring.toList().takeLast(5).dropLast(1).forEach { wakeSession!!.feed(it); wakeClip.add(it) }
+                ring.toList().takeLast(5).dropLast(1).forEach { wakeSession!!.feed(gain.same(it)); wakeClip.add(it) }
             }
             wakeSession?.let { s ->
-                val text = s.feed(x)
+                val text = s.feed(y)
                 wakeClip.add(x)
-                val rest = Wake.after(text)
+                val rest = Wake.after(text, wakeFresh)
                 if (rest != null) {
                     Hub.note("Wake-Word im Text: $text")
-                    // Keep this session: the command may already have started.
+                    // Keep this session: the command may already have started. What was said before it is not for us.
+                    wakeMid = Wake.strip(text).length > rest.length
+                    if (wakeMid) while (wakeClip.size > 32) wakeClip.removeAt(0)
+                    wakeFresh = true
                     begin(Kind.WAKE, s)
                     spoke = rest.isNotEmpty()
-                } else if (wakeSilence > 8 || text.length > 160) { s.release(); wakeSession = null }
+                } else if (wakeSilence > 8 || text.length > 160) { wakeFresh = wakeSilence > 8; s.release(); wakeSession = null }
             }
         }
+    }
+
+    /** Reads the last three seconds again and looks for the name. */
+    private fun heardName(): Boolean {
+        val s = live?.session() ?: return true
+        return try {
+            ring.forEach { s.feed(gain.same(it)) }
+            s.finish().split(' ').any { w -> Wake.sounds(w, "hermes") }
+        } finally { s.release() }
     }
 
     private fun short(x: FloatArray) = ShortArray(x.size) { (x[it].coerceIn(-1f, 1f) * 32767).toInt().toShort() }
@@ -255,13 +285,14 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         wakeSession = null
         kind = k
         fromText = running != null
+        if (!fromText) wakeMid = false
         session = running ?: l.session()
         remote?.cancel(); remote = VoiceServer.stt(); remoteShown = ""
         clip.clear(); spoke = false; silence = 0f; elapsed = 0f; partial = ""; earlySpeaker = null; earlyDone = false; cancelled = false
         // The wake word itself helps to recognize the voice; the command may start right after it.
         preroll = if (k == Kind.WAKE && !fromText) ring.takeLast(16).flatMap { it.asIterable() }.toFloatArray() else FloatArray(0)
         if (fromText) clip.addAll(wakeClip)
-        else ring.toList().takeLast(if (k == Kind.FOLLOW) 4 else 3).forEach { clip.add(it); session!!.feed(it) }
+        else ring.toList().takeLast(if (k == Kind.FOLLOW) 4 else 3).forEach { clip.add(it); session!!.feed(gain.same(it)) }
         remote?.let { r -> clip.forEach { r.feed(it) } }
         mode = Mode.CAPTURE
         if (k != Kind.FOLLOW) cb.onWake(k.name.lowercase())
@@ -275,8 +306,9 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         clip.add(x)
         var peak = 0f; for (v in x) peak = maxOf(peak, abs(v))
         Hub.level.value = minOf(1f, peak * 2.5f)
-        val p = gate?.feed(x) ?: 0f
-        val text = s.feed(x)
+        val y = gain.apply(x)
+        val p = gate?.feed(y) ?: 0f
+        val text = s.feed(y)
         val r = remote
         r?.feed(x)
         if (r != null && r.partial != remoteShown && spoke) {
@@ -328,9 +360,10 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         worker.execute {
             val t = System.nanoTime()
             val heard = server?.finish(2500L + audio.size / 32)
-            val text = heard?.takeIf { it.isNotBlank() } ?: big?.let { b -> runCatching { b.transcribe(audio) }.getOrNull() }?.takeIf { it.isNotBlank() } ?: liveText
+            val first = liveText.takeIf { dev.hermeshome.app.core.Lang.smallFirst && it.any(Char::isLetterOrDigit) }
+            val text = first ?: heard?.takeIf { it.isNotBlank() } ?: big?.let { b -> runCatching { b.transcribe(audio) }.getOrNull() }?.takeIf { it.isNotBlank() } ?: liveText
             val sp = runCatching { identify(voice) }.getOrDefault(Speaker.GUEST)
-            val clean = command(pick(text, liveText))
+            val clean = command(if (first != null) first else pick(text, liveText))
             Hub.note("Verstanden (${if (heard.isNullOrBlank()) "Gerät" else "Server"}, ${"%.2f".format((System.nanoTime() - t) / 1e9)} s, ${sp.name} ${"%.2f".format(sp.score)}): $clean")
             if (clean.none { it.isLetterOrDigit() }) cb.onNothing(follow) else cb.onUtterance(clean, sp, follow)
         }
@@ -339,7 +372,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     /** The big model guesses the language; on one or two words it likes to hear English ("Hallo" became "Hello"). */
     private fun pick(best: String, german: String) = TextTools.pick(best, german)
 
-    private fun command(text: String) = (if (fromText) Wake.after(text) else null) ?: Wake.strip(text)
+    private fun command(text: String) = (if (fromText) Wake.after(text) ?: (if (wakeMid) Wake.behind(text) else null) else null) ?: Wake.strip(text)
 
     private var namesAt = 0L; private var names = emptyList<String>()
     private fun wakeNames(): List<String> { val now = System.nanoTime(); if (now - namesAt > 2_000_000_000L) { namesAt = now; names = Wake.words() }; return names }
@@ -367,6 +400,9 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     fun stopRecord() { recorder = null; mode = Mode.WAIT; cooldown = 12 }
 
     companion object {
+        /** Above this the sound model alone is trusted. */
+        const val SURE = 0.93f
+
         /** Drops pauses by energy; good enough for embeddings. */
         fun voicedOnly(a: FloatArray): FloatArray {
             val win = RATE / 50

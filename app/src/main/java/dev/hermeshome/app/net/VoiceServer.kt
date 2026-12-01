@@ -1,6 +1,7 @@
 package dev.hermeshome.app.net
 
 import dev.hermeshome.app.core.Hub
+import dev.hermeshome.app.core.Lang
 import dev.hermeshome.app.core.Link
 import dev.hermeshome.app.core.Prefs
 import dev.hermeshome.app.core.Vault
@@ -48,7 +49,7 @@ object VoiceServer {
     @Volatile var speed = 1.0; private set
 
     /** Recognition: the server hears better. Speech: whoever is faster. Who speaks: the device, if it can. */
-    fun doesStt() = online() && Prefs.placeStt != "device"
+    fun doesStt() = online() && Prefs.placeStt != "device" && !Lang.smallFirst
     fun doesTts(local: Double?) = online() && when (Prefs.placeTts) { "device" -> local == null; "server" -> true; else -> local == null || local > 0.25 || speed < local }
     fun doesSpeaker(local: Boolean) = online() && when (Prefs.placeSpeaker) { "device" -> !local; "server" -> true; else -> !local }
 

@@ -6,7 +6,7 @@ GUEST = "guest"
 PLATFORM = "home_display"
 # Device actions a guest (or an uncertain voice) may trigger.
 GUEST_ACTIONS = frozenset({"timer_set", "timer_cancel", "timer_list", "volume_set", "media_pause", "media_play", "media_next",
-                           "media_previous", "media_search", "screen_show", "screen_clear"})
+                           "media_previous", "media_search", "screen_show", "screen_draw", "screen_run", "screen_clear"})
 GUEST_TOOLS = frozenset({"home_devices", "home_device_call", "web_search", "clarify", "tool_search", "tool_describe"})
 
 # Short German status lines for the display while the agent works.

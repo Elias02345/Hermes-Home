@@ -14,6 +14,10 @@ object Prefs {
     fun init(ctx: Context) {
         sp = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE)
         sp.registerOnSharedPreferenceChangeListener(listener)
+        if (wakePhrase != "hey hermes") {
+            wakeWords = (wakeWords.split(',') + wakePhrase.lowercase().removePrefix("hey ")).map { it.trim() }.filter { it.length >= 3 }.distinct().joinToString(",")
+            wakePhrase = "hey hermes"
+        }
     }
 
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> version.value++ }
@@ -68,7 +72,7 @@ object Prefs {
     var micEnabled by b(true)
     var wakeThreshold by f(0.5f)
     var textWake by b(true)
-    var wakePhrase by s("hey hermes") // before 0.4: one phrase
+    private var wakePhrase by s("hey hermes") // before 0.4: one phrase
     var wakeWords by s("hermes")
     var wakeBare by b(true) // the name alone is enough at the start of a sentence
     var bigStt by b(true)

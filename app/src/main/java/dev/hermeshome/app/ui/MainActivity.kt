@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
         Hub.appInFront.value = true
         Hub.agentBusy.value = null
         VoiceService.start(this)
+        HermesClient.hello() // the screen may have been turned
         Weather.start()
     }
 
@@ -148,6 +149,7 @@ class MainActivity : ComponentActivity() {
                     else -> {
                         BackHandler { }
                         Box(Modifier.offset((shift.first / 4).dp, (shift.second / 4).dp)) { Dashboard { go("settings") } }
+                        DrawingBox(Modifier.safeDrawingPadding().padding(12.dp, 12.dp, 12.dp, 84.dp))
                         VoicePanel(false, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().widthIn(max = 720.dp).padding(16.dp, 0.dp, 16.dp, 88.dp))
                     }
                 }

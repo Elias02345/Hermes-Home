@@ -69,7 +69,7 @@ object DisplayControl : SensorEventListener {
     private fun evaluate() {
         val now = System.currentTimeMillis()
         val phase = Hub.voice.value.phase
-        val busy = phase == Phase.LISTENING || phase == Phase.THINKING || phase == Phase.SPEAKING || Timers.ringing.value != null || Hub.agentBusy.value != null || Hub.card.value != null || Hub.approval.value != null
+        val busy = phase == Phase.LISTENING || phase == Phase.THINKING || phase == Phase.SPEAKING || Timers.ringing.value != null || Hub.agentBusy.value != null || Hub.card.value != null || Hub.drawing.value != null || Hub.approval.value != null
         val s = forced?.takeUnless { phase == Phase.LISTENING } ?: decide(now, Hub.lastActivity, dark, busy)
         if (Hub.screen.value != s) Hub.screen.value = s
 

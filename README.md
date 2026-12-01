@@ -5,6 +5,7 @@ Turns old Android phones into voice assistants and smart displays for [Hermes Ag
 - **One conversation everywhere:** what you say to a display continues your Telegram (or other) chat with Hermes, and the other way round
 - **Wake words:** Hermes, Jarvis, Computer, Echo, Nova and more, your own words, with or without "hey"
 - **Hermes by voice:** "switch the model to codex", "new conversation"; the agent does it, nobody types commands
+- **Draws what you ask for:** temperatures of the flat, a comparison, a plan: the agent writes HTML, CSS and JavaScript into a box on the display
 - **Control center:** displays, people, settings, announcements, app updates, graphics card, all in the web UI
 - **Languages:** German, English, French, Spanish for the wake word; more for speech on the server
 

@@ -126,6 +126,7 @@ class Assistant(private val ctx: Context, private val engine: () -> VoiceEngine?
         actions.abortAgent()
         Timers.stopRinging()
         Hub.card.value = null
+        Hub.drawing.value = null
         done()
     }
 
@@ -136,6 +137,16 @@ class Assistant(private val ctx: Context, private val engine: () -> VoiceEngine?
         val p = Hub.voice.value.phase
         if (p == Phase.LISTENING) engine()?.cancel()
         else { speech.stop(); engine()?.tap() }
+    }
+
+    /** Somebody speaks through this device: an announcement from the web UI or the agent. */
+    fun announce(text: String) {
+        Hub.poke()
+        guardOwnVoice(text)
+        speech.chime(784, 1047)
+        speech.say(text)
+        Hub.voice { it.copy(reply = text) }
+        if (!speech.busy()) engine()?.ownVoice = false
     }
 
     private fun answer(text: String) {

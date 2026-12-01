@@ -7,6 +7,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TextTest {
+    @Test fun secondLookAtTheName() {
+        for (w in listOf("Hermes", "hermes,", "Ermes", "Heyhermes", "Hermesstopp", "Hermis")) assertTrue(w, dev.hermeshome.app.voice.Wake.sounds(w, "hermes"))
+        for (w in listOf("Herr", "immer", "Sommer", "he", "Hammer", "hören", "Termin", "flame", "lighter")) assertTrue(w, !dev.hermeshome.app.voice.Wake.sounds(w, "hermes"))
+    }
+
     private fun wake(t: String, bare: Boolean = true, vararg names: String) = dev.hermeshome.app.voice.Wake.after(t, names.toList().ifEmpty { listOf("hermes") }, bare)
 
     @Test fun bareNamesOnlyAtTheStart() {
@@ -29,6 +34,21 @@ class TextTest {
         assertEquals(null, wake("der Hermes Bote war da", true, "hermes"))
         assertEquals("licht an", wake("guten morgen haus licht an", true, "guten morgen haus"))
         assertEquals(null, wake("Das ist eine Nova", true, "nova"))
+    }
+
+    @Test fun wakeInRunningSpeech() {
+        assertEquals("schalte das Licht aus", wake("Das war wirklich ein schöner Abend. Computer, schalte das Licht aus", true, "computer"))
+        assertNull(wake("Ich glaube, der Computer im Büro ist kaputt", true, "computer"))
+        assertNull(wake("Das war schön. Computer", false, "computer"))
+        // Cut off in the middle: the first word says nothing.
+        assertNull(dev.hermeshome.app.voice.Wake.after("Computer im Büro ist kaputt", listOf("computer"), true, false))
+    }
+
+    @Test fun gainLiftsQuietVoices() {
+        val g = dev.hermeshome.app.voice.Gain()
+        repeat(120) { g.apply(FloatArray(1280) { i -> if (i % 2 == 0) 0.02f else -0.02f }) }
+        assertTrue(g.same(floatArrayOf(0.02f))[0] in 0.2f..0.25f)
+        assertEquals(0.5f, g.apply(floatArrayOf(0.5f))[0], 1e-6f)
     }
 
     @Test fun stripsWakeWord() {
@@ -110,6 +130,10 @@ class TextTest {
         assertNull(i("Stopp den Saugroboter in der Küche"))
         assertEquals(Intent.Time, i("Wie spät ist es?"))
         assertEquals(Intent.Timer(600, "Nudeln"), i("Stell einen Timer auf zehn Minuten für die Nudeln"))
+        assertEquals(Intent.Timer(600, ""), i("Stell einen Thema auf zehn Minuten"))
+        assertEquals(Intent.Timer(600, ""), i("stellen Timer auf zehn Minuten"))
+        assertEquals(Intent.CancelTimer(""), i("Lösche den Thema"))
+        assertNull(i("Was ist das Thema der Sendung"))
         assertEquals(Intent.Timer(5400, ""), i("Timer anderthalb Stunden"))
         assertEquals(Intent.Timer(5400, ""), i("Stell einen Timer auf eine Stunde und 30 Minuten"))
         assertEquals(Intent.Timer(90, "Eier"), i("Eier-Timer 90 Sekunden"))

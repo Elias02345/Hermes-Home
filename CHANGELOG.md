@@ -12,6 +12,9 @@
 - Who does recognition, speech and speaker recognition is chosen by ability or set per display
 - App updates over the server, silent with root; only with the same signature
 - Web UI: people, graphics card, app updates, abilities, more settings
+- The agent draws on the display: `screen_draw` shows HTML, CSS and JavaScript in a box that can be moved and resized and closes by itself; the agent knows the size of the screen and gets errors and overflow reported. New skill `home-display-drawing`
+- Recognition: German is understood on the device by the model that measured best (about half the errors of before, far fewer with quiet voices, no waiting for the server); quiet voices are lifted; a wake word after a finished sentence works while people talk
+- Fixes from the test on the Galaxy S9+: a freshly paired display reconnects after the server was cut off, announcements do not wake the display, the wake phrase of older versions is kept, and without the server the device loads its own second pass
 
 Coming from 0.3.0: run `setup.py apply` of the new package. Displays paired with the plugin directly keep working; to use the server for everything enter its address (port 8657) in the app. A separate profile `home` stays in use if you pass `--profile home`.
 

@@ -24,6 +24,16 @@ CALL_TIMEOUT = 20
 _SYSTEM = re.compile(r"^\s*[ℹ←-➿⤀-⯿🌀-🫿]")
 
 
+def _screen(caps: dict) -> str:
+    """What the agent needs to know to draw on this display."""
+    s = caps.get("screen")
+    try:
+        w, h, dw, dh = (int(s[k]) for k in ("width", "height", "draw_width", "draw_height"))
+    except (TypeError, KeyError, ValueError):
+        return ""
+    return f" Screen: {w}x{h} CSS pixels, {'landscape' if w > h else 'portrait'}; a full-size drawing has {dw}x{dh}."
+
+
 class _Device:
     def __init__(self, ws, info: dict):
         self.ws, self.info = ws, info
@@ -264,6 +274,7 @@ class HomeDisplayAdapter(BasePlatformAdapter):
         if link and not control:
             await sessions.follow(self, source, link)
         hint = f"Speaker: {name} (recognition: {level}). Room: {dev.info['room'] or 'unknown'}. This message was spoken to a voice display."
+        hint += _screen(dev.caps)
         if msg.get("lang"):
             hint += f" Answer in this language: {str(msg['lang'])[:5]}."
         if link:
@@ -380,7 +391,7 @@ class HomeDisplayAdapter(BasePlatformAdapter):
 
     def connected(self) -> list[dict]:
         return [{"id": d.info["id"], "name": d.info["name"], "room": d.info["room"],
-                 "actions": [x for x in d.actions if not x.startswith(hub.PEOPLE_ONLY)]}
+                 "actions": [x for x in d.actions if not x.startswith(hub.PEOPLE_ONLY)], "screen": d.caps.get("screen")}
                 for d in list(self._devices.values())]
 
     async def rename(self, device_id: str, name: str, room: str) -> dict:

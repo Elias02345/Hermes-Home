@@ -119,6 +119,7 @@ object HermesClient {
 
     private class Handler(val gen: Int, val code: String?, val onPaired: ((String?) -> Unit)?) : WebSocketListener() {
         private var reported = false
+        private var welcome = false
         private fun report(err: String?) { if (!reported) { reported = true; onPaired?.invoke(err) } }
         private fun stale() = gen != generation
 
@@ -135,6 +136,7 @@ object HermesClient {
                 }
                 "welcome" -> {
                     attempt = 0
+                    welcome = true
                     Prefs.deviceId = m.getString("device")
                     Hub.link.value = Link.ONLINE
                     Hub.linkInfo.value = ""
@@ -183,7 +185,8 @@ object HermesClient {
             Hub.link.value = Link.OFFLINE
             Hub.linkInfo.value = if (response?.code == 503) "Server da, aber Hermes ist nicht verbunden" else t.message ?: t.javaClass.simpleName
             report("Nicht erreichbar: ${Hub.linkInfo.value}")
-            if (code == null) retry(gen)
+            // A failed pairing is the user's to repeat; once paired this is a connection like any other.
+            if (code == null || welcome) retry(gen)
         }
 
         override fun onClosed(webSocket: WebSocket, c: Int, reason: String) {

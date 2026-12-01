@@ -43,7 +43,7 @@ class Actions(private val ctx: Context) {
 
     private val control = setOf("ui_look", "ui_screenshot", "ui_tap", "ui_swipe", "ui_type", "ui_key")
 
-    fun names() = listOf("status", "volume_set", "brightness_set", "screen_show", "screen_clear", "screen_off", "announce", "timer_set", "timer_cancel", "timer_list", "alarm_set",
+    fun names() = listOf("status", "volume_set", "brightness_set", "screen_show", "screen_draw", "screen_run", "screen_clear", "screen_off", "announce", "timer_set", "timer_cancel", "timer_list", "alarm_set",
         "media_play", "media_pause", "media_next", "media_previous", "media_search", "play_url", "play_stop", "apps_list", "app_open", "url_open", "home",
         "notifications_list", "notification_dismiss", "bluetooth_list", "bluetooth_set", "bluetooth_connect", "wifi_set", "torch_set", "dnd_set", "reboot", "settings_get", "settings_set", "app_update") + control
 
@@ -74,9 +74,11 @@ class Actions(private val ctx: Context) {
             "volume_set" -> { volume(a.int("percent"), a.optInt("delta", 0)); ok("percent" to volumePercent()) }
             "brightness_set" -> { brightness(a.int("percent"), a.optInt("delta", 0)); ok("percent" to (Prefs.brightness * 100).toInt()) }
             "screen_show" -> show(a)
-            "screen_clear" -> { Hub.card.value = null; ok() }
+            "screen_draw" -> draw(a)
+            "screen_run" -> dev.hermeshome.app.ui.Canvas.run(a.getString("js"))
+            "screen_clear" -> { Hub.card.value = null; Hub.drawing.value = null; ok() }
             "screen_off" -> { DisplayControl.force(Screen.BLACK); ok() }
-            "announce" -> { Hub.poke(); VoiceService.instance?.speech?.let { it.chime(784, 1047); it.say(a.getString("text")) }; Hub.voice { it.copy(reply = a.getString("text")) }; ok() }
+            "announce" -> { VoiceService.instance?.assistant?.announce(a.getString("text")); ok() }
             "timer_set" -> { val t = Timers.add(a.getLong("seconds"), a.optString("label")); ok("id" to t.id) }
             "timer_cancel" -> ok("cancelled" to Timers.cancel(a.optString("label")))
             "timer_list" -> ok("timers" to JSONArray(Timers.list.value.map { JSONObject().put("kind", it.kind).put("label", it.label).put("seconds_left", (it.at - System.currentTimeMillis()) / 1000) }))
@@ -135,6 +137,18 @@ class Actions(private val ctx: Context) {
         val cur = if (Prefs.brightness < 0) 50 else (Prefs.brightness * 100).toInt()
         Prefs.brightness = (percent ?: (cur + delta)).coerceIn(1, 100) / 100f
         Hub.poke()
+    }
+
+    private suspend fun draw(a: JSONObject): JSONObject {
+        val html = a.getString("html")
+        if (html.length > 500_000) return err("html is larger than 500 kB.")
+        val old = Hub.drawing.value
+        val same = if (a.has("width") || a.has("height")) null else old
+        val d = dev.hermeshome.app.core.Drawing(a.optString("title").take(80), html, same?.width ?: a.optInt("width", 100).coerceIn(20, 4000),
+            same?.height ?: a.optInt("height", 70).coerceIn(15, 4000), a.optInt("seconds", 45).coerceIn(5, 7200), same?.placed ?: Any())
+        Hub.poke()
+        if (!Hub.appInFront.value) DisplayControl.home()
+        return dev.hermeshome.app.ui.Canvas.draw(d)
     }
 
     private fun show(a: JSONObject): JSONObject {

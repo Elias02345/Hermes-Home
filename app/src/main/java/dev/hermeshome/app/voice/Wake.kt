@@ -5,7 +5,7 @@ import dev.hermeshome.app.core.Prefs
 /**
  * Wake words in recognized text. Any word works; the presets also know how recognizers like to misspell them.
  * A name with a greeting counts anywhere, a bare name only at the start of what somebody says: "Computer, Licht an"
- * wakes, "der Computer ist kaputt" does not.
+ * wakes, "der Computer ist kaputt" does not. A full stop in the recognized text starts a new sentence.
  */
 object Wake {
     /** Measured with German and English voices on the small model that runs on the device. */
@@ -27,7 +27,7 @@ object Wake {
 
     private fun norm(s: String) = s.lowercase().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss").replace(Regex("[^a-z0-9]"), "")
 
-    fun words(): List<String> = (Prefs.wakeWords.split(',') + Prefs.wakePhrase.takeIf { it != "hey hermes" }.orEmpty())
+    fun words(): List<String> = Prefs.wakeWords.split(',')
         .map { it.trim().lowercase() }.filter { it.length >= 3 }.distinct().ifEmpty { listOf("hermes") }
 
     fun shown(): String = words().first().let { w ->
@@ -35,10 +35,22 @@ object Wake {
         if (' ' in w || Prefs.wakeBare) s else "Hey $s"
     }
 
-    fun after(text: String): String? = after(text, words(), Prefs.wakeBare)
+    /** [fresh]: the text begins where somebody began to speak. */
+    fun after(text: String, fresh: Boolean = true): String? = after(text, words(), Prefs.wakeBare, fresh)
+    /** Known to contain a wake word somewhere: the command behind the last one. */
+    fun behind(text: String): String? {
+        val raw = text.trim().split(Regex("\\s+"))
+        val i = raw.indexOfLast { w -> words().any { like(norm(w), it.substringAfterLast(' ')) } }
+        return if (i < 0) null else raw.drop(i + 1).joinToString(" ").trim(' ', ',', '.', '!', '?', ':')
+    }
     fun strip(text: String): String = strip(text, words(), Prefs.wakeBare)
     /** The assistant's own answer contains a wake word and must not wake it. */
     fun mentions(text: String): Boolean = text.split(Regex("\\s+")).any { w -> words().any { n -> like(norm(w), n.substringAfterLast(' ')) } }
+
+    fun sounds(word: String, name: String): Boolean {
+        val w = norm(word); val n = norm(name)
+        return like(w, name) || w.length > n.length && (w.endsWith(n) || w.startsWith(n)) || w.length >= n.length - 1 && TextTools.distance(w, n) <= 2 && w.firstOrNull() in setOf(n.first(), 'e', 'a')
+    }
 
     private fun like(word: String, name: String): Boolean {
         val n = norm(name)
@@ -48,7 +60,7 @@ object Wake {
     }
 
     /** Text after the wake word, or null when there is none. */
-    fun after(text: String, names: List<String>, bare: Boolean): String? {
+    fun after(text: String, names: List<String>, bare: Boolean, fresh: Boolean = true): String? {
         val raw = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
         if (raw.isEmpty()) return null
         for (name in names) {
@@ -68,7 +80,8 @@ object Wake {
             for (i in maxOf(1, words.size - 8) until words.size) if (norm(words[i - 1]) in greetings && like(norm(words[i]), name)) return rest(i)
             if (bare) {
                 val i = words.indexOfFirst { norm(it) !in fillers }
-                if (i in 0..1 && norm(words[i]).isNotEmpty() && like(norm(words[i]), name)) return rest(i)
+                if (fresh && i in 0..1 && norm(words[i]).isNotEmpty() && like(norm(words[i]), name)) return rest(i)
+                for (k in maxOf(1, words.size - 8) until words.size) if (words[k - 1].lastOrNull()?.let { it in ".!?" } == true && like(norm(words[k]), name)) return rest(k)
             }
         }
         return null

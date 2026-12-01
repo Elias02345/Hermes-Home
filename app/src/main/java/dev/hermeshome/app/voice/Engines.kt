@@ -128,3 +128,19 @@ class SpeechGate(wakeDir: File) {
 
     private companion object { const val WINDOW = 512 }
 }
+
+/** Lifts quiet voices from across the room to a level the models were made for. Fast down, slow up, and never a whole lot. */
+class Gain(private val target: Float = 0.25f, private val most: Float = 12f) {
+    private var peak = target
+    private val factor get() = (target / maxOf(peak, 1e-4f)).coerceIn(1f, most)
+
+    fun apply(x: FloatArray): FloatArray {
+        var p = 0f
+        for (v in x) p = maxOf(p, kotlin.math.abs(v))
+        peak = maxOf(p, peak * 0.97f)
+        return same(x)
+    }
+
+    /** With the present gain, for sound from just before. */
+    fun same(x: FloatArray): FloatArray { val f = factor; return if (f <= 1f) x else FloatArray(x.size) { (x[it] * f).coerceIn(-1f, 1f) } }
+}

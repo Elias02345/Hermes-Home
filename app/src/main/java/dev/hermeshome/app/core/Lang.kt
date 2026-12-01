@@ -14,6 +14,13 @@ object Lang {
     private var dict: Map<String, String> = emptyMap()
     private var loaded = ""
 
+    /**
+     * Measured: for these the small model that knows one language beats the big ones that know many (they slip into
+     * English with quiet or distant voices). It has the text the moment somebody stops talking.
+     */
+    private val smallIsBetter = setOf("de")
+    val smallFirst: Boolean get() = code in smallIsBetter && Prefs.placeStt == "auto"
+
     val code: String get() = Prefs.language.takeIf { it in all } ?: Locale.getDefault().language.takeIf { it in all } ?: "en"
     val locale: Locale get() = Locale.forLanguageTag(code)
 

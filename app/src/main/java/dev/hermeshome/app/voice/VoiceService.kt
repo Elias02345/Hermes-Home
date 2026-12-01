@@ -30,6 +30,8 @@ import dev.hermeshome.app.device.Root
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlin.concurrent.thread
 
@@ -58,7 +60,7 @@ class VoiceService : Service() {
         engine = VoiceEngine(this, app.models, app.people, assistant).also { it.start() }
         if (!(Prefs.voiceServer && Prefs.voiceSeen)) loadTts()
         // Without the server the voice on this device takes over; loaded only when needed.
-        watch = Hub.scope.launch { VoiceServer.state.collectLatest { if (it != Link.ONLINE) { delay(20_000); if (speech.synth == null) loadTts() } } }
+        watch = Hub.scope.launch { VoiceServer.state.map { it == Link.ONLINE }.distinctUntilChanged().collectLatest { up -> if (!up) { delay(20_000); if (speech.synth == null) loadTts(); delay(40_000); if (Prefs.voiceSeen) engine?.serverGone() } } }
         // Tell Hermes again once it is known who does what.
         Hub.scope.launch { VoiceServer.state.collectLatest { delay(3000); HermesClient.hello() } }
         Hub.scope.launch { app.people.list.collectLatest { delay(2000); HermesClient.hello() } }
