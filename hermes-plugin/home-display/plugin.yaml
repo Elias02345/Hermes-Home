@@ -1,7 +1,7 @@
 name: home-display
 label: Home Display
 kind: platform
-version: 0.3.0
+version: 0.4.0
 description: >
   Connects wall displays and voice assistants (Hermes Home) to Hermes Agent.
   Devices dial in over one authenticated WebSocket, send recognized speech with the speaker's
@@ -10,6 +10,7 @@ author: Elias Kanakidis
 provides_tools:
   - home_devices
   - home_device_call
+  - hermes_command
 provides_hooks:
   - pre_tool_call
 optional_env:

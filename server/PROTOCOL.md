@@ -22,4 +22,6 @@ Nothing is stored: no audio, no text, no fingerprints.
 
 The plugin connects to `/plugin`. Server: `challenge {nonce}`. Plugin: `{nonce, mac, info}` with `mac = hmac_sha256(secret, "home-hub-plugin-v1|" + server nonce + "|" + plugin nonce)`. Server: `ready {mac, voice}` with `mac = hmac_sha256(secret, "home-hub-server-v1|" + plugin nonce + "|" + server nonce)`; the plugin hangs up if it is wrong.
 
-Then the server sends `ask {id, op, args}` and gets `answer {id, result}`. Operations: `devices`, `pair {url}`, `update {device, name, room}`, `revoke {device}`, `call {device, action, args}`. The plugin decides which actions exist (`hub.py`): no screen contents, no notifications, no operating of apps.
+Displays connect to `/display`; the server carries their frames to the plugin as `open {c}`, `data {c, d}`, `shut {c}` and back. It cannot sign for them: the plugin checks every display's key itself.
+
+For its own requests the server sends `ask {id, op, args}` and gets `answer {id, result}`. Operations: `devices`, `pair {url}`, `update {device, name, room}`, `revoke {device}`, `call {device, action, args}`. The plugin decides which actions exist (`hub.py`): no screen contents, no notifications, no operating of apps.

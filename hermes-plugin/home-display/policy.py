@@ -20,6 +20,8 @@ _LABELS = {
 
 
 def label(tool: str) -> str | None:
+    if tool == "hermes_command":
+        return "Stellt Hermes um"
     if tool in ("home_device_call", "home_devices", "clarify", "tool_search", "tool_describe", "tool_call"):
         return None
     if tool in _LABELS:
@@ -56,7 +58,8 @@ def pre_tool_call(tool_name: str = "", args: dict | None = None, **_):
     if platform == PLATFORM:
         from . import tools
         text = label(tool_name)
-        if text and tools.ADAPTER is not None:
+        a = tools.adapter()
+        if text and a is not None:
             from gateway.session_context import get_session_env
-            tools.ADAPTER.step(get_session_env("HERMES_SESSION_CHAT_ID"), text)
+            a.step(get_session_env("HERMES_SESSION_CHAT_ID"), text)
     return None

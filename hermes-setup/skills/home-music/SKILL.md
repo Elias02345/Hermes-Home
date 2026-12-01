@@ -1,7 +1,7 @@
 ---
 name: home-music
 description: "Play music and video on Hermes Home displays."
-version: 0.3.0
+version: 0.4.0
 author: Elias Kanakidis
 metadata:
   hermes:

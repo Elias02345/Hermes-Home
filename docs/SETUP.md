@@ -11,13 +11,13 @@ python3 setup.py apply --bind 192.168.1.50 --server local
 python3 setup.py verify
 ```
 
-- A profile `home` is created. Your other profiles stay as they are, apart from the skill `hermes-home-admin`. One gateway serves all profiles.
-- `--bind` is the LAN address of the host (unencrypted in the home network). Behind a TLS proxy use `127.0.0.1` and a `wss://` address.
-- `--server local` starts the container in `~/hermes-home`. `--no-voice` runs the web UI without speech. `--server ws://HOST:8657` uses a server on another machine: copy `server/` there, create `.env` from `.env.example`, put the value of `HOMEDISPLAY_VOICE_SECRET` (profile `.env`) into `VOICE_SECRET`.
+- The displays join the profile you chat with (`--profile default`): same memory, same conversations. Other chats keep their settings; where streaming was off, it stays off for them. `--profile home` creates a separate profile instead.
+- `--bind` is the LAN address of the host for the server (unencrypted in the home network). Behind a TLS proxy use `127.0.0.1` and a `wss://` address.
+- `--server local` starts the container in `~/hermes-home`. `--no-voice` runs the web UI without speech. `--server ws://HOST:8657` uses a server on another machine, see [SERVER.md](SERVER.md).
 - `--home-assistant` adds [ha-mcp](https://github.com/homeassistant-ai/ha-mcp); `HASS_URL` and `HASS_TOKEN` belong in the profile's `.env`.
-- `--link-default` lets your normal assistant (Telegram and others) make announcements and control displays.
+- Only with a separate profile: `--link-default` lets your normal assistant make announcements and control displays.
 - Undo: `python3 setup.py rollback`. Pairings and models stay.
-- Use a fast model in this profile (`hermes -p home model`); the model is most of the waiting time.
+- The model is most of the waiting time. Say "switch the model to …" at a display, or choose a fast one for this profile.
 
 ## 2. Web UI
 
@@ -28,15 +28,17 @@ docker compose exec server python main.py setup-code
 docker compose exec server python main.py reset-password
 ```
 
-It shows the displays (battery, voltage, temperature, screen, what is playing), adds, renames and removes them, changes their settings, controls volume, brightness and media, restarts phones, makes announcements, and shows state and log of the server.
+It shows the displays (battery, voltage, temperature, screen, what is playing), adds, renames and removes them, changes their settings, controls volume, brightness and media, restarts phones, makes announcements, updates the app, and shows state and log of the server.
 
-Reverse proxy: forward WebSockets, keep the `Host` header and set `X-Forwarded-Proto`. Displays use the same address for speech, the Hermes plugin uses `/plugin`.
+**People** appear after their voice was learned at a display. Choose the chat each one continues; linked people may operate Hermes by voice.
+
+Reverse proxy: forward WebSockets, keep the `Host` header and set `X-Forwarded-Proto`. Everything uses this one address: `/display` and `/` for displays, `/plugin` for Hermes, `/apk/…` for updates.
 
 ## 3. Phone
 
 With a PC: USB debugging on, then `.\install.ps1` (copies models from `bench\models` if present). Without: install the APK and load the models in the app.
 
-1. **Rights:** "Alles per Root (Magisk) erlauben", or tap the items one by one. Does the accessibility page crash on your ROM: `.\install.ps1 -NoModels -Control`.
+1. **Language and wake word**, then **rights:** "Alles per Root (Magisk) erlauben", or tap the items one by one. Does the accessibility page crash on your ROM: `.\install.ps1 -NoModels -Control`.
 2. **Hermes:** scan the QR code from the web UI, or type address and code.
 3. **Models:** with a voice server the small wake word model is enough; the others are the fallback.
 4. **Home Assistant** and **voices** are optional. Without a learned voice everybody counts as a guest.
@@ -47,7 +49,7 @@ Server: new `TAG` in `.env`, then `docker compose pull && docker compose up -d`.
 
 ## Announcements from Home Assistant
 
-`hermes -p home home-display mcp` shows the token.
+`hermes home-display mcp` shows the token (with `-p NAME` for a separate profile).
 
 ```yaml
 rest_command:
@@ -61,7 +63,7 @@ rest_command:
 
 ## Back up (sacred paths)
 
-- Hermes: `<HERMES_HOME>/profiles/home/plugin-data/home-display/` (paired devices, MCP token) and the profile's `.env`
+- Hermes: `<HERMES_HOME>/plugin-data/home-display/`, or below `profiles/NAME/` (paired devices, people, MCP token) and the profile's `.env`
 - Server: `data/` and `.env`. `data/models` can be downloaded again.
 - Own builds: `hermes-home.jks` and `keystore.properties`
 - Phone: voice profiles and keys live in the Android Keystore and cannot be backed up. After a factory reset pair and enroll again.

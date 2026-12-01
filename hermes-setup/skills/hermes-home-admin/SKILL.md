@@ -1,7 +1,7 @@
 ---
 name: hermes-home-admin
 description: "Install, pair, check, update and repair Hermes Home."
-version: 0.3.0
+version: 0.4.0
 author: Elias Kanakidis
 metadata:
   hermes:
@@ -11,7 +11,7 @@ metadata:
 
 # Hermes Home administration
 
-Hermes Home turns old Android phones into voice displays. Parts: the app on the phone, the plugin `home-display` in the Hermes profile `home`, and the Hermes Home server (Docker, port 8657): web UI for the displays, plus recognition and speech. The wake word and the voice profiles stay on the phone.
+Hermes Home turns old Android phones into voice displays. Parts: the app on the phone, the plugin `home-display` in a Hermes profile (the one the user chats with, or a separate one), and the Hermes Home server (Docker, port 8657): web UI for the displays, plus recognition and speech. The wake word and the voice profiles stay on the phone.
 
 Everything is done with `setup.py` from the setup package. Keep the unpacked package; ask the user for the path or the ZIP if it is gone.
 
@@ -22,7 +22,10 @@ Everything is done with `setup.py` from the setup package. Keep the unpacked pac
 | Install or update | `python3 setup.py apply …` (safe to repeat) |
 | Verify | `python3 setup.py verify` |
 | Pair a display | web UI → *Add display*, or `python3 setup.py pair` |
-| List or revoke displays | `hermes -p home home-display list` / `revoke <id>` |
+| List or revoke displays | web UI, or `hermes home-display list` / `revoke <id>` (with `-p NAME` for a separate profile) |
+| Same conversation as a chat | web UI → *People*: choose the chat |
+| Wake words, language, who computes what | web UI → display → *Settings* |
+| Update the app on displays | web UI → *Server* → *App updates* (by itself at night) |
 | Undo the last apply | `python3 setup.py rollback` |
 
 ## Pairing
@@ -45,7 +48,7 @@ Run `pair` only when the user stands in front of the display: the code works onc
 ## Never
 
 - Print, log or send the contents of `.env`, `voice.key`, `mcp.token` or a pairing code to anyone but the user in front of you.
-- Delete `profiles/home/plugin-data/home-display/` (paired devices) or the `data/` folder of the server.
+- Delete `plugin-data/home-display/` of the profile (paired devices) or the `data/` folder of the server.
 - Bind to `0.0.0.0` on a machine with a public address. Use a TLS reverse proxy and `wss://`.
 - Weaken `platform_toolsets.home_display`: no terminal and no file tools for a microphone in a room.
 - Approve requests on the display, or set the web UI password, for the user.

@@ -9,12 +9,15 @@
   python3 setup.py rollback                   back to the state before the last apply
 
 Options for plan/apply:
-  --profile home        Hermes profile (a profile of its own, so Telegram and others stay as they are)
-  --bind 192.168.1.50   address where displays reach Hermes (default 127.0.0.1, then a reverse proxy is needed)
+  --profile default     Hermes profile the displays use. The profile of your Telegram or other chat (usually default):
+                        same memory, same conversations, chats stay as they are. A new name such as 'home' creates a
+                        separate profile instead, with its own memory and conversations
+  --bind 192.168.1.50   LAN address of this host for the server (default 127.0.0.1, then a reverse proxy is needed)
   --server local|URL|off   local = Hermes Home server (web UI and speech) as a Docker container on this host;
                         URL = it runs elsewhere; off = without
   --no-voice            server with web UI only, the phones do speech themselves
   --server-dir PATH     folder of the server (default ~/hermes-home)
+  --secret-from FILE    file with a VOICE_SECRET= line, copied from a server that already runs
   --home-assistant      add ha-mcp to the profile (needs HASS_URL and HASS_TOKEN in the profile's .env)
   --link-default        the default profile (Telegram and others) may control the displays over MCP
   --no-restart          do not restart the gateway
@@ -80,7 +83,7 @@ def run(args: list[str], check: bool = True, timeout: int = 300) -> subprocess.C
 
 
 def hermes(*a: str, profile: str = "", check: bool = True) -> subprocess.CompletedProcess:
-    return run([hermes_bin(), *(["-p", profile] if profile else []), *a], check)
+    return run([hermes_bin(), *(["-p", profile] if profile and profile != "default" else []), *a], check)
 
 
 def base_home() -> Path:
@@ -99,7 +102,10 @@ def config_get(key: str, profile: str) -> str:
 
 
 def env_keys(home: Path) -> dict[str, str]:
-    f = home / ".env"
+    return env_keys_of(home / ".env")
+
+
+def env_keys_of(f: Path) -> dict[str, str]:
     out = {}
     for line in f.read_text(encoding="utf-8").splitlines() if f.exists() else []:
         m = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)", line)
@@ -178,7 +184,7 @@ def cmd_check(a) -> None:
     info(f"Hermes folder: {base_home()}")
     profs = sorted(p.name for p in (base_home() / "profiles").glob("*") if p.is_dir()) if (base_home() / "profiles").exists() else []
     info(f"Profiles: {', '.join(['default', *profs])}")
-    info(f"Profile '{a.profile}': {'exists' if profile_home(a.profile).exists() else 'will be created'}")
+    info(f"Profile '{a.profile}': {'exists, displays share its memory and conversations' if profile_home(a.profile).exists() else 'will be created (own memory and conversations)'}")
     info(f"Network address of this machine: {lan_ip()}")
     if in_container():
         warn(f"Hermes runs in a container. Port {WS_PORT} must be published there, and --bind must be 0.0.0.0.")
@@ -191,7 +197,7 @@ def cmd_check(a) -> None:
             s.settimeout(1)
             info(f"Port {port} ({what}): {'in use' if s.connect_ex(('127.0.0.1', port)) == 0 else 'free'}")
     bind, server = "0.0.0.0" if in_container() else lan_ip(), "local" if docker() else "off"
-    print(f"\nSuggestion:\n  python3 {HERE / 'setup.py'} plan --bind {bind} --server {server}")
+    print(f"\nSuggestion:\n  python3 {HERE / 'setup.py'} plan --profile {a.profile} --bind {bind} --server {server}")
 
 
 # ---- plan ----
@@ -251,8 +257,6 @@ class Plan:
 def cmd_apply(a, dry: bool) -> None:
     check_package()
     p = Plan(a, dry)
-    if a.profile in ("", "default"):
-        die("Use a profile of its own (default: home). Streaming values belong to a profile and would change Telegram and others.")
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,30}", a.profile):
         die("profile name: only a-z, 0-9, - and _")
     if a.bind == "127.0.0.1" and a.server == "local":
@@ -281,7 +285,8 @@ def cmd_apply(a, dry: bool) -> None:
     for s in SKILLS:
         p.step(f"Install skill {s}", lambda s=s: p.put_dir(HERE / "skills" / s, p.home / "skills" / "smart-home" / s))
     # The assistant the user normally talks to should be able to maintain the displays.
-    p.step("Install skill hermes-home-admin in the default profile", lambda: p.put_dir(HERE / "skills" / "hermes-home-admin", base_home() / "skills" / "smart-home" / "hermes-home-admin"))
+    if a.profile != "default":
+        p.step("Install skill hermes-home-admin in the default profile", lambda: p.put_dir(HERE / "skills" / "hermes-home-admin", base_home() / "skills" / "smart-home" / "hermes-home-admin"))
 
     def enable():
         now = config_get("plugins.enabled", a.profile)
@@ -295,12 +300,9 @@ def cmd_apply(a, dry: bool) -> None:
     p.step(f"{a.profile}: enable plugin {PLUGIN} (others stay enabled)", enable)
 
     p.set("gateway.platforms.home_display.enabled", "true")
-    p.set("gateway.platforms.home_display.extra.host", a.bind)
-    p.set("streaming.enabled", "true")
-    p.set("streaming.edit_interval", "0.15")
-    p.set("streaming.buffer_threshold", "1")
-    p.set("streaming.cursor", "")
-    p.set("tools.tool_search.enabled", "off")
+    # With a server the displays never talk to this port; it only answers health checks.
+    p.set("gateway.platforms.home_display.extra.host", "127.0.0.1" if a.server != "off" else a.bind)
+    streaming(p)
     # No terminal and no files: a microphone in the room must not reach those.
     p.set("platform_toolsets.home_display", json.dumps(TOOLSETS))
 
@@ -308,7 +310,7 @@ def cmd_apply(a, dry: bool) -> None:
         voice(p)
     if a.home_assistant:
         home_assistant(p)
-    if a.link_default:
+    if a.link_default and a.profile != "default":
         link_default(p)
 
     if not a.no_restart:
@@ -340,6 +342,25 @@ def service() -> list[str] | None:
     return None
 
 
+def streaming(p: Plan) -> None:
+    """Speech needs streamed answers. Where streaming was off, the other chats of this profile keep it off."""
+    now = config_get("streaming.enabled", p.a.profile).lower() if p.home.exists() else ""
+    if now == "true":
+        return
+    if p.home.exists():
+        for name in chats(p.a.profile):
+            p.set(f"display.platforms.{name}.streaming", "false")
+    p.set("streaming.enabled", "true")
+
+
+def chats(profile: str) -> list[str]:
+    """Messaging platforms configured in this profile, by section and by their tokens."""
+    known = ("telegram", "discord", "slack", "whatsapp", "signal", "matrix", "mattermost", "email", "sms", "teams", "google_chat", "line", "feishu", "dingtalk", "wecom", "qqbot", "weixin", "bluebubbles", "irc", "ntfy")
+    keys = " ".join(env_keys(profile_home(profile))).lower()
+    text = config_get("gateway.platforms", profile).lower() + config_get("platforms", profile).lower()
+    return [n for n in known if n in text or f"{n}_" in keys]
+
+
 def restart() -> None:
     if service() is None:
         return warn("No systemd service found. Please restart the gateway yourself now (Docker: restart the Hermes container).")
@@ -355,11 +376,16 @@ def voice(p: Plan) -> None:
     remote = a.server != "local"
     root = Path(a.server_dir).expanduser()
     known = env_keys(p.home).get("HOMEDISPLAY_VOICE_SECRET", "") or (env_keys(root).get("VOICE_SECRET", "") if not remote else "")
+    if a.secret_from:
+        known = env_keys_of(Path(a.secret_from).expanduser()).get("VOICE_SECRET", "")
+        if len(known) < 32:
+            die(f"no VOICE_SECRET= line with at least 32 characters in {a.secret_from}")
     key = known if len(known) >= 32 else secrets.token_urlsafe(48)
+    local = f"ws://{'127.0.0.1' if a.bind == '0.0.0.0' else a.bind}:{VOICE_PORT}"
 
     def hermes_side():
         p.save(p.home / ".env")
-        env_set(p.home, {"HOMEDISPLAY_VOICE_URL": a.server if remote else f":{VOICE_PORT}", "HOMEDISPLAY_VOICE_SECRET": key})
+        env_set(p.home, {"HOMEDISPLAY_VOICE_URL": a.server.rstrip("/") if remote else local, "HOMEDISPLAY_VOICE_SECRET": key})
     p.step("Enter the server in the Hermes profile (the secret is generated and not shown)", hermes_side)
     if remote:
         info(f"VOICE_SECRET on the server must equal HOMEDISPLAY_VOICE_SECRET in {p.home / '.env'}.")
@@ -448,13 +474,15 @@ def cmd_verify(a) -> None:
         if h == "ok":
             break
         time.sleep(2)
-    test(f"Displays can connect ({host}:{WS_PORT})", h == "ok", h)
+    test(f"Plugin runs in the gateway ({host}:{WS_PORT})", h == "ok", h)
     env = env_keys(home)
     url = env.get("HOMEDISPLAY_VOICE_URL", "")
     if url:
         u = f"http://{host}{url}" if url.startswith(":") else url.replace("ws", "http", 1)
         s = health(u.rstrip("/") + "/health")
         test("Server", s == "ok", s if s != "loading" else "still loading the models, check again later")
+        linked = health(u.rstrip("/") + "/health/hermes")
+        test("Server and Hermes are connected", linked == "ok", "" if linked == "ok" else f"{linked}; same secret on both sides?")
         test("Shared secret", len(env.get("HOMEDISPLAY_VOICE_SECRET", "")) >= 32)
     if config_get("mcp_servers.homeassistant.command", a.profile):
         r = hermes("mcp", "test", "homeassistant", profile=a.profile, check=False)
@@ -465,9 +493,10 @@ def cmd_verify(a) -> None:
 
 def cmd_pair(a) -> None:
     bind = config_get("gateway.platforms.home_display.extra.host", a.profile) or "127.0.0.1"
-    url = a.url or f"ws://{lan_ip() if bind in ('0.0.0.0', '127.0.0.1') else bind}:{WS_PORT}"
-    if bind == "127.0.0.1" and not a.url:
-        warn("Hermes listens locally only. Pass the address of the reverse proxy with --url wss://…")
+    server = env_keys(profile_home(a.profile)).get("HOMEDISPLAY_VOICE_URL", "")
+    url = a.url or (server if server.startswith("ws") else f"ws://{lan_ip() if bind in ('0.0.0.0', '127.0.0.1') else bind}{server or f':{WS_PORT}'}")
+    if "127.0.0.1" in url and not a.url:
+        warn("This address works on this machine only. Pass the address of the reverse proxy with --url wss://…")
     print(hermes("home-display", "pair", "--url", url, profile=a.profile).stdout.strip())
 
 
@@ -504,10 +533,11 @@ def main() -> None:
         s.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["check", "plan", "apply", "verify", "pair", "rollback"])
-    ap.add_argument("--profile", default="home")
+    ap.add_argument("--profile", default="default")
     ap.add_argument("--bind", default="127.0.0.1")
     ap.add_argument("--server", default="off")
     ap.add_argument("--no-voice", action="store_true")
+    ap.add_argument("--secret-from", default="")
     ap.add_argument("--server-dir", default="~/hermes-home")
     ap.add_argument("--home-assistant", action="store_true")
     ap.add_argument("--link-default", action="store_true")

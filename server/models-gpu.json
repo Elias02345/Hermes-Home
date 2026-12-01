@@ -1,0 +1,51 @@
+[
+ {
+  "group": "parakeet-gpu",
+  "url": "https://huggingface.co/fyychs/parakeet-tdt-0.6b-v3-fp16-sherpa-onnx/resolve/4c53e7a50711c44c8a695fbff58346f011a74748/encoder.fp16.onnx",
+  "path": "parakeet-tdt-0.6b-v3-fp16/encoder.fp16.onnx",
+  "size": 1268531381,
+  "sha256": "87cf402a4c970dbed231d8aa34eab2e280ef3114daf64406c34ad3619d61c5a4"
+ },
+ {
+  "group": "parakeet-gpu",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3/resolve/5fcc0122fe87e8365e339e467af90c67b746218f/decoder.onnx",
+  "path": "parakeet-tdt-0.6b-v3-fp16/decoder.onnx",
+  "size": 47233744,
+  "sha256": "caed31af1bb08edcc09a01a1c3cbb4d4eb5bfdb9c4e5f307012f84bbf5dbfdbc"
+ },
+ {
+  "group": "parakeet-gpu",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3/resolve/5fcc0122fe87e8365e339e467af90c67b746218f/joiner.onnx",
+  "path": "parakeet-tdt-0.6b-v3-fp16/joiner.onnx",
+  "size": 25286331,
+  "sha256": "0f294e5ba9021a3d80e492de94abe4c116f0afce78452c7debb5dd07690d0340"
+ },
+ {
+  "group": "supertonic-gpu",
+  "url": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/onnx/duration_predictor.onnx",
+  "path": "supertonic-3-fp32/duration_predictor.onnx",
+  "size": 3700147,
+  "sha256": "c3eb91414d5ff8a7a239b7fe9e34e7e2bf8a8140d8375ffb14718b1c639325db"
+ },
+ {
+  "group": "supertonic-gpu",
+  "url": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/onnx/text_encoder.onnx",
+  "path": "supertonic-3-fp32/text_encoder.onnx",
+  "size": 36416150,
+  "sha256": "c7befd5ea8c3119769e8a6c1486c4edc6a3bc8365c67621c881bbb774b9902ff"
+ },
+ {
+  "group": "supertonic-gpu",
+  "url": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/onnx/vector_estimator.onnx",
+  "path": "supertonic-3-fp32/vector_estimator.onnx",
+  "size": 256534781,
+  "sha256": "883ac868ea0275ef0e991524dc64f16b3c0376efd7c320af6b53f5b780d7c61c"
+ },
+ {
+  "group": "supertonic-gpu",
+  "url": "https://huggingface.co/Supertone/supertonic-3/resolve/3cadd1ee6394adea1bd021217a0e650ede09a323/onnx/vocoder.onnx",
+  "path": "supertonic-3-fp32/vocoder.onnx",
+  "size": 101424195,
+  "sha256": "085de76dd8e8d5836d6ca66826601f615939218f90e519f70ee8a36ed2a4c4ba"
+ }
+]

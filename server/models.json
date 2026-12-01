@@ -110,5 +110,89 @@
   "path": "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx",
   "size": 29596979,
   "sha256": "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"
+ },
+ {
+  "group": "kroko-en",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/resolve/main/encoder.onnx",
+  "path": "sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/encoder.onnx",
+  "size": 70092599,
+  "sha256": "d4881c57449d581e0770fd53fa66c2fdc6cd167d92ece7c715e603defc96d9d4"
+ },
+ {
+  "group": "kroko-en",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/resolve/main/decoder.onnx",
+  "path": "sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/decoder.onnx",
+  "size": 617488,
+  "sha256": "455ba38466fce8d5a57e7db68a323b684079ca4d9e1dd93a740d9b2429aae3b1"
+ },
+ {
+  "group": "kroko-en",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/resolve/main/joiner.onnx",
+  "path": "sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/joiner.onnx",
+  "size": 336817,
+  "sha256": "d406f616736350e2a7df3e39398b78eb2fc1a2ca6973a19d3853fa3227e25b52"
+ },
+ {
+  "group": "kroko-en",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/resolve/main/tokens.txt",
+  "path": "sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06/tokens.txt",
+  "size": 6310,
+  "sha256": "396dbeb5f4858875690716084f54e90d339679d0ba3e6b5b584f3d7589254d2d"
+ },
+ {
+  "group": "kroko-es",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-es-kroko-2025-08-06/resolve/main/encoder.onnx",
+  "path": "sherpa-onnx-streaming-zipformer-es-kroko-2025-08-06/encoder.onnx",
+  "size": 154878102,
+  "sha256": "2d9f5ef87d1a5257f8a6687e21501c56f3aa2fcbfcfab9364dcc4ce4e06ae81b"
+ },
+ {
+  "group": "kroko-es",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-es-kroko-2025-08-06/resolve/main/decoder.onnx",
+  "path": "sherpa-onnx-streaming-zipformer-es-kroko-2025-08-06/decoder.onnx",
+  "size": 617488,
+  "sha256": "d4ce176b94b25f7acc88717bc3f704fcf5d6e131aaac2e0cabab3885541181ee"
+ },
+ {
+  "group": "kroko-es",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-es-kroko-2025-08-06/resolve/main/joiner.onnx",
+  "path": "sherpa-onnx-streaming-zipformer-es-kroko-2025-08-06/joiner.onnx",
+  "size": 336817,
+  "sha256": "dae35df88d676e320fcdb99217328e66dcf722bf11b0f2459e14ddb5b982ded5"
+ },
+ {
+  "group": "kroko-es",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-es-kroko-2025-08-06/resolve/main/tokens.txt",
+  "path": "sherpa-onnx-streaming-zipformer-es-kroko-2025-08-06/tokens.txt",
+  "size": 6385,
+  "sha256": "1be5e0a58e05d06d327df4c6b7b5e4f8aba01da6981eb016fcaceafc6a56680f"
+ },
+ {
+  "group": "kroko-fr",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06/resolve/main/encoder.onnx",
+  "path": "sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06/encoder.onnx",
+  "size": 70092599,
+  "sha256": "e02facae1daf6f1f13da67ea3ace7c722516d0868d1768d78c0580bc22cc0c5b"
+ },
+ {
+  "group": "kroko-fr",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06/resolve/main/decoder.onnx",
+  "path": "sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06/decoder.onnx",
+  "size": 617488,
+  "sha256": "6aed547570e3ab5afc05429a017cedd3a056c16df3baa5703f02461cefa25bac"
+ },
+ {
+  "group": "kroko-fr",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06/resolve/main/joiner.onnx",
+  "path": "sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06/joiner.onnx",
+  "size": 336817,
+  "sha256": "a51eec759bcdcaae2614686fa2a8b57417b2d420dd55a5a5558b388d35a9b2b6"
+ },
+ {
+  "group": "kroko-fr",
+  "url": "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06/resolve/main/tokens.txt",
+  "path": "sherpa-onnx-streaming-zipformer-fr-kroko-2025-08-06/tokens.txt",
+  "size": 5415,
+  "sha256": "fedfb9c844bfb2bf14171f8184863e3d617b815a8667bdd9fc9a3149fde73298"
  }
 ]

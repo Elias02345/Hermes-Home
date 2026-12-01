@@ -20,6 +20,9 @@ class Store:
                          "public_key TEXT NOT NULL, created REAL NOT NULL, revoked REAL)")
             conn.execute("CREATE TABLE IF NOT EXISTS codes (hash TEXT PRIMARY KEY, expires REAL NOT NULL, "
                          "failures INTEGER NOT NULL DEFAULT 0)")
+            # link: chat whose conversation this voice continues; admin: may run Hermes commands by voice
+            conn.execute("CREATE TABLE IF NOT EXISTS people (id TEXT PRIMARY KEY, name TEXT NOT NULL, link TEXT, "
+                         "admin INTEGER, seen REAL)")
 
     @classmethod
     def open(cls) -> "Store":
@@ -67,6 +70,28 @@ class Store:
         with self._c:
             return bool(self._c.execute("UPDATE devices SET name = ?, room = ? WHERE id = ? AND revoked IS NULL",
                                         (name, room, device_id)).rowcount)
+
+    def seen(self, person: str, name: str) -> None:
+        with self._c:
+            self._c.execute("INSERT INTO people (id, name, seen) VALUES (?, ?, ?) "
+                            "ON CONFLICT(id) DO UPDATE SET name=excluded.name, seen=excluded.seen", (person, name, time.time()))
+
+    def person(self, person: str) -> dict | None:
+        r = self._c.execute("SELECT id, name, link, admin, seen FROM people WHERE id = ?", (person,)).fetchone()
+        return dict(zip(("id", "name", "link", "admin", "seen"), r)) if r else None
+
+    def people(self) -> list[dict]:
+        rows = self._c.execute("SELECT id, name, link, admin, seen FROM people ORDER BY name").fetchall()
+        return [dict(zip(("id", "name", "link", "admin", "seen"), r)) for r in rows]
+
+    def set_person(self, person: str, link: str | None, admin: bool | None) -> bool:
+        with self._c:
+            return bool(self._c.execute("UPDATE people SET link = ?, admin = ? WHERE id = ?",
+                                        (link or None, None if admin is None else int(admin), person)).rowcount)
+
+    def forget_person(self, person: str) -> bool:
+        with self._c:
+            return bool(self._c.execute("DELETE FROM people WHERE id = ?", (person,)).rowcount)
 
     def revoke(self, device_id: str) -> bool:
         with self._c:

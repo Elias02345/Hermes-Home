@@ -15,13 +15,16 @@ import secrets
 import socket
 from urllib.parse import urlsplit
 
+from . import sessions
 from .store import CODE_TTL
+from .tunnel import TunnelSocket
 
 logger = logging.getLogger(__name__)
-VERSION = "0.3.0"
+VERSION = "0.4.0"
+PEOPLE_ONLY = ("settings_", "app_update")
 # No screen contents, no notifications, no operating of apps: the web UI manages devices, it does not watch people.
 ACTIONS = frozenset({"status", "announce", "volume_set", "brightness_set", "screen_off", "screen_clear", "home", "media_play", "media_pause", "media_next",
-                     "media_previous", "play_stop", "timer_list", "timer_cancel", "dnd_set", "reboot", "settings_get", "settings_set"})
+                     "media_previous", "play_stop", "timer_list", "timer_cancel", "dnd_set", "reboot", "settings_get", "settings_set", "app_update"})
 
 
 def lan_ip() -> str:
@@ -102,11 +105,11 @@ class HubLink:
             raise RuntimeError("HOMEDISPLAY_VOICE_SECRET is missing or too short")
         if not await private(url):
             raise RuntimeError("address is unencrypted outside the home network, or does not resolve")
-        async with connect(url + "/plugin", max_size=1 << 20, open_timeout=8) as ws:
+        async with connect(url + "/plugin", max_size=8 << 20, open_timeout=8) as ws:
             nonce = json.loads(await asyncio.wait_for(ws.recv(), 10))["nonce"]
             mine = secrets.token_urlsafe(32)
             await ws.send(json.dumps({"nonce": mine, "mac": mac(key, "home-hub-plugin-v1", nonce, mine),
-                                      "info": {"version": VERSION, "url": device_url(self.a.host, self.a.port)}}))
+                                      "info": {"version": VERSION, "url": self.address()}}))
             ready = json.loads(await asyncio.wait_for(ws.recv(), 10))
             # A foreign server must not be able to give orders.
             if not hmac.compare_digest(str(ready.get("mac", "")), mac(key, "home-hub-server-v1", mine, nonce)):
@@ -114,15 +117,39 @@ class HubLink:
             self.voice = bool(ready.get("voice"))
             logger.info("home_display: connected to the Hermes Home server")
             jobs: set[asyncio.Task] = set()
+            lines: dict[int, TunnelSocket] = {}
             try:
                 async for raw in ws:
                     m = json.loads(raw)
-                    if m.get("type") == "ask":
+                    kind, c = m.get("type"), int(m.get("c") or 0)
+                    if kind == "ask":
                         t = asyncio.create_task(self._answer(ws, m))
                         jobs.add(t)
                         t.add_done_callback(jobs.discard)
+                    elif kind == "open":
+                        async def send(what, c=c, **f):
+                            await ws.send(json.dumps({"type": what, "c": c, **f}, ensure_ascii=False))
+
+                        async def serve(sock, c=c):
+                            try:
+                                await self.a._client(sock)
+                            except Exception as e:
+                                logger.warning("home_display: display connection: %s", e)
+                            finally:
+                                lines.pop(c, None)
+                                await sock.close()
+                        lines[c] = TunnelSocket(send)
+                        t = asyncio.create_task(serve(lines[c]))
+                        jobs.add(t)
+                        t.add_done_callback(jobs.discard)
+                    elif kind == "data" and c in lines:
+                        lines[c].feed(str(m.get("d") or ""))
+                    elif kind == "shut" and c in lines:
+                        lines[c].end()
             finally:
                 self.voice = None
+                for x in list(lines.values()):
+                    x.end()
                 for t in jobs:
                     t.cancel()
 
@@ -133,12 +160,29 @@ class HubLink:
             result = {"error": f"bad request: {e}"}
         await ws.send(json.dumps({"type": "answer", "id": m.get("id"), "result": result}, ensure_ascii=False))
 
+    def address(self) -> str:
+        """Where displays reach the server."""
+        v = self.a.voice_url
+        return f"ws://{self.a.host if self.a.host not in ('0.0.0.0', '::', '127.0.0.1', 'localhost', 'off') else lan_ip()}{v}" if v.startswith(":") else v
+
     async def handle(self, op: str, args: dict) -> dict:
         store, online = self.a._store, self.a._devices
         if op == "devices":
-            return {"devices": [{**d, "online": d["id"] in online} for d in store.devices() if not d["revoked"]]}
+            return {"devices": [{**d, "online": d["id"] in online, "caps": online[d["id"]].caps if d["id"] in online else {},
+                                 "via_server": d["id"] in online and online[d["id"]].via_server} for d in store.devices() if not d["revoked"]]}
+        if op == "people":
+            return {"people": [{**p, "may_command": self.a.may_command(p["id"])} for p in store.people()], "chats": sessions.chats(self.a)}
+        if op == "person":
+            p = args["person"]
+            if p.get("forget"):
+                return {"ok": store.forget_person(str(p["id"]))}
+            link = str(p.get("link") or "")
+            if link and link not in {c["key"] for c in sessions.chats(self.a)}:
+                return {"error": "unknown chat"}
+            admin = p.get("admin")
+            return {"ok": store.set_person(str(p["id"]), link, admin if isinstance(admin, bool) else None)}
         if op == "pair":
-            return {"code": store.new_code(), "ttl": CODE_TTL, "url": str(args.get("url") or device_url(self.a.host, self.a.port))}
+            return {"code": store.new_code(), "ttl": CODE_TTL, "url": str(args.get("url") or self.address())}
         did = str(args["device"])
         if op == "update":
             return await self.a.rename(did, str(args["name"])[:60], str(args["room"])[:60])

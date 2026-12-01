@@ -7,6 +7,57 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TextTest {
+    private fun wake(t: String, bare: Boolean = true, vararg names: String) = dev.hermeshome.app.voice.Wake.after(t, names.toList().ifEmpty { listOf("hermes") }, bare)
+
+    @Test fun bareNamesOnlyAtTheStart() {
+        assertEquals("mach das Licht an", wake("Computer, mach das Licht an", true, "computer"))
+        assertEquals("wie spät ist es", wake("Echo, wie spät ist es", true, "echo"))
+        assertEquals(null, wake("Das Echo in den Bergen war laut", true, "echo"))
+        assertEquals(null, wake("Der Computer ist kaputt", true, "computer"))
+        assertEquals(null, wake("Computer, mach das Licht an", false, "computer"))
+        assertEquals("", wake("Jarvis", true, "jarvis"))
+        assertEquals("was gibt es", wake("Äh, Javis was gibt es", true, "jarvis"))
+    }
+
+    @Test fun greetingAnywhereAndSeveralNames() {
+        assertEquals("spiel Musik", wake("also gut hey Jarvis, spiel Musik", false, "jarvis"))
+        assertEquals("wie spät", wake("Hey Javis, wie spät", false, "jarvis"))
+        assertEquals("wie spät", wake("Heyathena, wie spät", false, "athena"))
+        assertEquals("stopp", wake("hey Hermesstopp", false, "hermes"))
+        assertEquals("turn on the light", wake("okay Nova turn on the light", true, "jarvis", "nova"))
+        assertEquals("wie", wake("Fenix wie", true, "phoenix"))
+        assertEquals(null, wake("der Hermes Bote war da", true, "hermes"))
+        assertEquals("licht an", wake("guten morgen haus licht an", true, "guten morgen haus"))
+        assertEquals(null, wake("Das ist eine Nova", true, "nova"))
+    }
+
+    @Test fun stripsWakeWord() {
+        assertEquals("what time is it?", dev.hermeshome.app.voice.Wake.strip("Hey Jarvis, what time is it?", listOf("jarvis"), true).let { if (it.endsWith("?")) it else "$it?" })
+        assertEquals("Licht an", dev.hermeshome.app.voice.Wake.strip("Computer Licht an", listOf("computer"), true))
+        assertEquals("Licht an", dev.hermeshome.app.voice.Wake.strip("Licht an", listOf("computer"), true))
+    }
+
+    @Test fun englishIntents() {
+        fun p(t: String) = Intent.parse(t, "en")
+        assertEquals(Intent.Timer(600, "Pasta"), p("Set a timer for ten minutes for the pasta"))
+        assertEquals(Intent.Timer(5400, ""), p("Set a timer for one and a half hours"))
+        assertEquals(Intent.Timer(25 * 60, ""), p("start a twenty five minute timer".replace("minute timer", "minutes timer")))
+        assertEquals(Intent.Time, p("What time is it?"))
+        assertEquals(Intent.Stop, p("Stop."))
+        assertEquals(Intent.Alarm(19, 30, false), p("Set an alarm for half past seven pm"))
+        assertEquals(Intent.Alarm(7, 0, true), p("Wake me at seven tomorrow"))
+        assertEquals(Intent.Volume(30, 0), p("Volume to thirty percent"))
+        assertEquals(Intent.Volume(null, 10), p("louder"))
+        assertEquals(Intent.Media("next"), p("next song"))
+        assertEquals(Intent.ScreenOff, p("Turn off the screen"))
+        assertEquals(Intent.Dashboard, p("go to the dashboard"))
+        assertEquals(null, p("turn on the light in the kitchen"))
+        assertEquals(Intent.Stop, Intent.parse("arrête", "fr"))
+        assertEquals(null, Intent.parse("quelle heure est-il", "fr"))
+    }
+
+    @Test fun samePersonEverywhere() { assertEquals("elias-mueller", dev.hermeshome.app.voice.People.idOf(" Elias Müller ")) }
+
     @Test fun shortUtterancesStayGerman() {
         assertEquals("Hallo", TextTools.pick("Hello?", "Hallo"))
         assertEquals("Licht an.", TextTools.pick("Licht an.", "licht an"))

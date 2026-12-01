@@ -1,20 +1,25 @@
-# Status of 0.3.0
+# Status of 0.4.0
 
 ## Tested
 
-- **Galaxy S9+** (Exynos 9810, Android 15, rooted), app 0.2.3: all models load on ARM; second pass 1.2 s for 3 s of speech; speech 0.56–0.67 s per second of audio at 5 steps; ambient clock, home screen, root, charge switch
-- **Emulator** with a real Hermes 0.23.5 (test model instead of an LLM): pairing, streaming, barge-in, guest rights, approvals, device control, overlay, display states, restart after crash and reboot
-- **Server:** 11 protocol checks, web UI and access checks (`server/test_web.py`), plugin link with mutual proof, fallback to the device when the server stops, SIGTERM, health
-- **Setup package** in a Linux container: check, plan, apply, second apply, verify, pair, 13/13 device simulation, rollback, changed package, bad input; `--server local` with Docker
+- **Through the server:** 13/13 device simulation (pairing, streaming, guest rights, interrupt) over the tunnel, against Hermes 0.23.5 on Windows and Linux; separate and shared profile
+- **Shared conversation:** voice continues a chat and back, new conversation followed, both at once, unlinking, guests see nothing; model switch by voice with the result read aloud (against a test chat platform, not the real Telegram)
+- **Wake words:** German voices (synthetic) on the device model; bare names in the middle of a sentence do not wake; end to end in the emulator with Computer, Hey Jarvis, Jarvis
+- **App updates:** foreign signature, older version, wrong file refused; the offer, download and checks work. Without root Android asks once
+- **GPU image:** all CUDA libraries resolve, both GPU models load in exactly this runtime and give the right result (computed on the CPU); a card that does not work falls back with the reason
+- **install.sh** in an Ubuntu 24.04 container with a simulated GTX 1050 Ti (driver 580 and container toolkit install); **proxmox-vm.sh** against simulated Proxmox commands
+- **Galaxy S9+** with app 0.2.3 only
 
 ## Not tested yet
 
-- App 0.3.0 and the server on the real phone; device control there (its ROM crashes on the accessibility page)
-- Gateway restart through systemd, ha-mcp with a real Home Assistant, MCP from the default profile, the arm64 image on real hardware
-- A real LLM, far-field microphone, wake word during music, voice recognition with several people
+- Any real NVIDIA card: speed and memory on the GTX 1050 Ti are unknown
+- A real Proxmox host, the first boot of the VM, systemd restart of the gateway
+- Silent update with root, app 0.4.0 on the S9+, device control there
+- The real Telegram, a real LLM, real voices and rooms, several displays at once, French and Spanish
 
 ## Known limits
 
-- The app is in German. "Hey Hermes" uses an English wake word model plus text matching for German pronunciation, so a small German model stays on the phone.
-- Music plays through installed apps, Home Assistant or direct streams; there is no own multi-room player yet.
-- One web UI account.
+- App texts are German and English; French and Spanish are spoken and understood, the texts then are English
+- Local instant commands (timer, volume and so on) exist in German and English
+- Music plays through installed apps, Home Assistant or direct streams; there is no own multi-room player yet
+- In a linked conversation everybody in the room hears the answers

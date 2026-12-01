@@ -43,6 +43,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     private var wake: WakeWord? = null
     private var gate: SpeechGate? = null
     @Volatile private var live: LiveStt? = null
+    private var liveLang = ""
     @Volatile private var big: BigStt? = null
     @Volatile private var speakerModel: SpeakerModel? = null
     @Volatile var ready = false; private set
@@ -76,7 +77,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
             val ok = Prefs.guarded("stt") {
                 if (wake == null) wake = WakeWord(models.wakeDir)
                 if (gate == null) gate = SpeechGate(models.wakeDir)
-                if (live == null && models.has("kroko")) live = LiveStt(models)
+                if (models.has(models.wake()) && (live == null || liveLang != models.wake())) { live = LiveStt(models); liveLang = models.wake() }
                 if (speakerModel == null && models.has("speaker")) speakerModel = SpeakerModel(models)
             }
             if (!ok) {
@@ -96,12 +97,13 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     /** The second pass is only kept when the device is fast enough for it. */
     private fun loadBig() {
         if (!Prefs.bigStt || !models.has("parakeet") || big != null) return
-        if (Prefs.voiceServer && Prefs.voiceSeen) { Hub.note("Genauer zweiter Durchgang läuft auf dem Sprachserver"); return }
+        if (Prefs.voiceServer && Prefs.voiceSeen && Prefs.placeStt != "device") { Hub.note("Genauer zweiter Durchgang läuft auf dem Sprachserver"); return }
         val mi = android.app.ActivityManager.MemoryInfo().also { ctx.getSystemService(android.app.ActivityManager::class.java).getMemoryInfo(it) }
         if (mi.totalMem < 5_000_000_000L) { Hub.note("Genauer zweiter Durchgang aus: zu wenig RAM"); return }
         val b = BigStt(models)
         b.transcribe(FloatArray(RATE))
         val t = System.nanoTime(); b.transcribe(FloatArray(RATE * 3) { (it % 160 - 80) / 8000f }); val s = (System.nanoTime() - t) / 1e9
+        bigTime = s
         if (s < 1.4) { big = b; Hub.note("Zweiter Durchgang: ${"%.2f".format(s)} s für 3 s Sprache") }
         else { b.release(); Hub.note("Zweiter Durchgang aus: ${"%.1f".format(s)} s sind zu langsam") }
     }
@@ -219,7 +221,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         if (cooldown > 0) { cooldown--; wake?.feed(short(x)); return }
         val w = wake ?: return
         val score = w.feed(short(x))
-        if (score >= Prefs.wakeThreshold && ready) { Hub.note("Wake-Word ${"%.2f".format(score)}"); begin(Kind.WAKE); return }
+        if (score >= Prefs.wakeThreshold && ready && "hermes" in wakeNames()) { Hub.note("Wake-Word ${"%.2f".format(score)}"); begin(Kind.WAKE); return }
 
         // Second path: recognized text. Catches German pronunciation and custom phrases.
         val l = live
@@ -234,7 +236,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
             wakeSession?.let { s ->
                 val text = s.feed(x)
                 wakeClip.add(x)
-                val rest = TextTools.afterWake(text.split(' ').takeLast(7).joinToString(" "), Prefs.wakePhrase)
+                val rest = Wake.after(text)
                 if (rest != null) {
                     Hub.note("Wake-Word im Text: $text")
                     // Keep this session: the command may already have started.
@@ -337,7 +339,10 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     /** The big model guesses the language; on one or two words it likes to hear English ("Hallo" became "Hello"). */
     private fun pick(best: String, german: String) = TextTools.pick(best, german)
 
-    private fun command(text: String) = (if (fromText) TextTools.afterWake(text, Prefs.wakePhrase) else null) ?: TextTools.stripWake(text, Prefs.wakePhrase)
+    private fun command(text: String) = (if (fromText) Wake.after(text) else null) ?: Wake.strip(text)
+
+    private var namesAt = 0L; private var names = emptyList<String>()
+    private fun wakeNames(): List<String> { val now = System.nanoTime(); if (now - namesAt > 2_000_000_000L) { namesAt = now; names = Wake.words() }; return names }
 
     fun identify(a: FloatArray): Speaker {
         if (people.list.value.isEmpty()) return Speaker.GUEST
@@ -349,7 +354,10 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     fun canEmbed() = speakerModel != null || VoiceServer.online()
 
     /** Same model on both sides, so fingerprints match. They are compared and stored on this device only. */
-    fun embed(x: FloatArray): FloatArray? = VoiceServer.embed(x) ?: speakerModel?.embed(x)
+    fun embed(x: FloatArray): FloatArray? = if (VoiceServer.doesSpeaker(speakerModel != null)) VoiceServer.embed(x) ?: speakerModel?.embed(x) else speakerModel?.embed(x) ?: VoiceServer.embed(x)
+
+    /** Seconds for three seconds of speech on this device; 0 = not measured. */
+    @Volatile var bigTime = 0.0; private set
 
     // ---- recording for enrollment ----
 

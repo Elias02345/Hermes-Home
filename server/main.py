@@ -1,6 +1,8 @@
-"""Hermes Home server: web UI for the displays, and (optional) speech for them. One port for everything.
+"""Hermes Home server: the center between displays and Hermes. One port for everything.
 
   /            web UI; with a WebSocket upgrade: voice connection of a display
+  /display     a display talks to Hermes through this server (the plugin authenticates it end to end)
+  /apk/…       app updates for the displays
   /plugin      WebSocket of the Hermes plugin (it dials out to us, so Hermes needs no extra port)
   /api/…       web UI backend
   /health
@@ -26,7 +28,8 @@ from urllib.parse import quote, urlsplit
 from aiohttp import WSMsgType, web
 
 import access
-from voice import MAX_TEXT, Engine, Session
+from updates import MAX_APK, Updates, number
+from voice import LANGUAGES, MAX_TEXT, Engine, Session, probe
 
 VERSION = os.environ.get("APP_VERSION") or "dev"
 DATA = Path(os.environ.get("DATA_DIR", "/data"))
@@ -37,7 +40,8 @@ AUTH_TIMEOUT = 10
 COOKIE = "hermes_home"
 # The plugin has the same list; it decides.
 ACTIONS = {"status", "announce", "volume_set", "brightness_set", "screen_off", "screen_clear", "home", "media_play", "media_pause", "media_next",
-           "media_previous", "play_stop", "timer_list", "timer_cancel", "dnd_set", "reboot", "settings_get", "settings_set"}
+           "media_previous", "play_stop", "timer_list", "timer_cancel", "dnd_set", "reboot", "settings_get", "settings_set", "app_update"}
+MAX_TUNNEL = 4 << 20
 log = logging.getLogger("server")
 
 
@@ -61,6 +65,7 @@ class Plugin:
         self.calls: dict[int, asyncio.Future] = {}
         self.next = 1
         self.status: dict[str, dict] = {}
+        self.lines: dict[int, web.WebSocketResponse] = {}
 
     def online(self) -> bool:
         return self.ws is not None and not self.ws.closed
@@ -77,6 +82,30 @@ class Plugin:
             return {"error": "no answer from Hermes"}
         finally:
             self.calls.pop(rid, None)
+
+    async def push(self, **m) -> bool:
+        if not self.online():
+            return False
+        try:
+            await self.ws.send_str(json.dumps(m, ensure_ascii=False))
+            return True
+        except (ConnectionError, RuntimeError):
+            return False
+
+    async def from_plugin(self, m: dict) -> None:
+        kind = m.get("type")
+        if kind == "answer":
+            return self.answer(m)
+        line = self.lines.get(int(m.get("c", 0)))
+        if line is None or line.closed:
+            return
+        try:
+            if kind == "data":
+                await line.send_str(m["d"])
+            elif kind == "shut":
+                await line.close(code=int(m.get("code") or 1000), message=str(m.get("reason") or "").encode()[:100])
+        except (ConnectionError, RuntimeError):
+            pass
 
     def answer(self, m: dict) -> None:
         f = self.calls.get(int(m.get("id", 0)))
@@ -97,7 +126,8 @@ class App:
         except (OSError, ValueError):
             self.settings = {}
         steps = self.settings.get("tts_steps", int(os.environ.get("TTS_STEPS") or 0))
-        self.engine = Engine(DATA, (os.environ.get("VOICE") or "on").lower() not in ("off", "0", "false"), steps)
+        self.engine = Engine(DATA, (os.environ.get("VOICE") or "on").lower() not in ("off", "0", "false"), steps, (os.environ.get("GPU") or "auto").lower())
+        self.updates = Updates(DATA, self.settings)
         self.plugin = Plugin()
         self.started = time.time()
         self.viewed = 0.0
@@ -138,6 +168,9 @@ class App:
         if self.engine.enabled and not self.engine.models:
             return web.Response(status=503, text=(self.engine.error or "loading") + "\n")
         return web.Response(text="ok\n")
+
+    async def hermes_health(self, request):
+        return web.Response(text="ok\n") if self.plugin.online() else web.Response(status=503, text="hermes offline\n")
 
     def session_cookie(self, request, response):
         https = request.headers.get("X-Forwarded-Proto", request.scheme) == "https"
@@ -216,8 +249,9 @@ class App:
             d["status"] = self.plugin.status.get(d["id"]) if d.get("online") else None
             d["voice"] = self.engine.clients.get(d["id"], 0) > 0
         return web.json_response({
-            "version": VERSION, "uptime": int(time.time() - self.started), "voice": self.engine.state(), "memory": memory(),
-            "hermes": {"online": self.plugin.online(), "error": error, **self.plugin.info}, "devices": devices})
+            "version": VERSION, "uptime": int(time.time() - self.started), "voice": await self.engine.state(), "memory": memory(), "updates": self.updates.info(),
+            "hermes": {"online": self.plugin.online(), "error": error, **self.plugin.info}, "devices": devices,
+            "newer_server": number(self.updates.server_latest) > number(VERSION) if number(VERSION) != (0,) else False})
 
     async def pair(self, request):
         m = await request.json()
@@ -265,20 +299,71 @@ class App:
 
     async def server_settings(self, request):
         m = await request.json()
-        steps = int(m["tts_steps"])
-        if steps != 0 and not 2 <= steps <= 12:
-            raise ValueError("tts_steps")
-        self.settings["tts_steps"] = steps
+        new = {}
+        for k, v in m.items():
+            if k == "tts_steps" and (v == 0 or 2 <= int(v) <= 12):
+                new[k] = int(v)
+            elif k in ("auto_update", "check_updates") and isinstance(v, bool):
+                new[k] = v
+            elif k in ("update_from", "update_to") and 0 <= int(v) <= 24:
+                new[k] = int(v)
+            else:
+                raise ValueError(k)
+        self.settings.update(new)
         access.write_private(self.settings_file, json.dumps(self.settings))
-        self.engine.set_steps(steps)
+        if "tts_steps" in new:
+            self.engine.set_steps(new["tts_steps"])
         return web.json_response({"ok": True})
+
+    async def relay(self, request):
+        """People, chats and links live in Hermes; the plugin checks and stores them."""
+        m = await request.json() if request.method != "GET" else {}
+        op = {"GET": "people", "POST": "person"}[request.method]
+        r = await self.plugin.ask(op, 12, **({"person": m} if m else {}))
+        if request.method == "POST":
+            log.info("web: person changed")
+        return web.json_response(r if isinstance(r, dict) else {"error": "no answer"})
+
+    async def update_now(self, request):
+        m = await request.json()
+        if m.get("check"):
+            await asyncio.get_running_loop().run_in_executor(None, self.updates.check)
+            return web.json_response(self.updates.info())
+        apk = self.updates.current()
+        if not apk:
+            return web.json_response({"error": "no app version available"}, status=409)
+        r = await self.plugin.ask("call", device=str(m["device"]), action="app_update", args=self.updates.offer(apk))
+        log.info("web: app update on %s", str(m["device"])[:8])
+        return web.json_response(r if isinstance(r, dict) else {"error": "no answer"})
+
+    async def upload(self, request):
+        """An APK from the administrator, for own builds."""
+        version = request.query.get("version", "")
+        if not number(version)[0] and len(number(version)) < 2:
+            raise ValueError("version")
+        self.updates.dir.mkdir(parents=True, exist_ok=True)
+        tmp, size = self.updates.dir / "upload.part", 0
+        with tmp.open("wb") as out:
+            async for chunk in request.content.iter_chunked(1 << 18):
+                size += len(chunk)
+                if size > MAX_APK:
+                    raise ValueError("too large")
+                out.write(chunk)
+        apk = await asyncio.get_running_loop().run_in_executor(None, self.updates.accept, tmp, version[:20], "upload")
+        return web.json_response(apk)
+
+    async def apk(self, request):
+        c = self.updates.current()
+        if not c or request.match_info["sha"] != c["sha256"]:
+            return web.Response(status=404)
+        return web.FileResponse(self.updates.dir / c["file"], headers={"Content-Type": "application/vnd.android.package-archive"})
 
     async def tts(self, request):
         m = await request.json()
         models = self.engine.models
         if not models:
             return web.json_response({"error": "voice not ready"}, status=503)
-        pcm = await self.engine.work(models.speak, str(m["text"])[:MAX_TEXT // 4], int(m.get("voice") or 0), 1.0, models.steps, str(m.get("lang") or "de")[:5])
+        pcm = await self.engine.work(models.speak, str(m["text"])[:MAX_TEXT // 4], int(m.get("voice") or 0), 1.0, models.steps, str(m.get("lang") or "de")[:5] if str(m.get("lang") or "de")[:5] in LANGUAGES else "en")
         out = io.BytesIO()
         with wave.open(out, "wb") as w:
             w.setnchannels(1), w.setsampwidth(2), w.setframerate(models.rate), w.writeframes(pcm)
@@ -322,8 +407,36 @@ class App:
                 self.engine.clients[device] -= 1
         return ws
 
+    async def line(self, request):
+        """Carries a display's conversation with the plugin. Nothing is read or kept here."""
+        if request.headers.get("Upgrade", "").lower() != "websocket":
+            return web.Response(status=400)
+        if not self.plugin.online():
+            return web.Response(status=503, text="hermes offline\n")
+        if len(self.plugin.lines) >= 2 * MAX_DISPLAYS:
+            return web.Response(status=503, text="too many displays\n")
+        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=MAX_TUNNEL)
+        await ws.prepare(request)
+        cid, self.plugin.next = self.plugin.next, self.plugin.next + 1
+        link = self.plugin.ws
+        self.plugin.lines[cid] = ws
+        try:
+            await self.plugin.push(type="open", c=cid)
+            async for raw in ws:
+                if raw.type is WSMsgType.TEXT and not await self.plugin.push(type="data", c=cid, d=raw.data):
+                    break
+        except (ConnectionError, RuntimeError):
+            pass
+        finally:
+            self.plugin.lines.pop(cid, None)
+            if self.plugin.ws is link:
+                await self.plugin.push(type="shut", c=cid)
+        if not ws.closed:
+            await ws.close(code=1012, message=b"hermes offline")
+        return ws
+
     async def plugin_socket(self, request):
-        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=1 << 20)
+        ws = web.WebSocketResponse(heartbeat=20, max_msg_size=2 * MAX_TUNNEL)
         who = f"plugin {request.remote}"
         if self.limit.blocked(who):
             return web.Response(status=429)
@@ -352,16 +465,16 @@ class App:
             async for raw in ws:
                 if raw.type is WSMsgType.TEXT:
                     try:
-                        m = json.loads(raw.data)
-                        if m.get("type") == "answer":
-                            self.plugin.answer(m)
-                    except (ValueError, TypeError, AttributeError):
+                        await self.plugin.from_plugin(json.loads(raw.data))
+                    except (ValueError, TypeError, AttributeError, KeyError):
                         pass
         except (ConnectionError, RuntimeError):
             pass
         finally:
             if self.plugin.ws is ws:
                 self.plugin.ws, self.plugin.status = None, {}
+                for x in list(self.plugin.lines.values()):
+                    asyncio.create_task(x.close(code=1012, message=b"hermes offline"))
                 for f in self.plugin.calls.values():
                     if not f.done():
                         f.set_result({"error": "Hermes disconnected"})
@@ -377,7 +490,8 @@ class App:
         """Device details, only while somebody looks at the page."""
         while True:
             await asyncio.sleep(3)
-            if time.time() - self.viewed > 30 or not self.plugin.online():
+            watched = time.time() - self.viewed < 30
+            if not self.plugin.online() or not (watched or (self.updates.in_window() and int(time.time()) % 300 < 3)):
                 continue
             try:
                 r = await self.plugin.ask("devices", 8)
@@ -385,6 +499,10 @@ class App:
                 for d in r.get("devices", []):
                     if d.get("online") and now - self.plugin.status.get(d["id"], {}).get("at", 0) > 15:
                         await self.poll(d["id"])
+                    offer = self.updates.due(d["id"], self.plugin.status.get(d["id"], {})) if d.get("online") and d["id"] in self.plugin.status else None
+                    if offer:
+                        log.info("app update %s for %s", offer["version"], d["id"][:8])
+                        await self.plugin.ask("call", device=d["id"], action="app_update", args=offer)
             except Exception as e:
                 log.debug("poll: %s", e)
 
@@ -393,7 +511,10 @@ class App:
         r = app.router
         r.add_get("/", self.root)
         r.add_get("/health", self.health)
+        r.add_get("/health/hermes", self.hermes_health)
         r.add_get("/plugin", self.plugin_socket)
+        r.add_get("/display", self.line)
+        r.add_get("/apk/{sha:[0-9a-f]{64}}.apk", self.apk)
         for n in ("app.js", "style.css", "icon.svg"):
             r.add_get(f"/{n}", lambda q, n=n: static(n))
         r.add_get("/api/me", self.me)
@@ -407,6 +528,10 @@ class App:
         r.add_post("/api/server", self.server_settings)
         r.add_post("/api/tts", self.tts)
         r.add_get("/api/log", self.log_lines)
+        r.add_get("/api/people", self.relay)
+        r.add_post("/api/people", self.relay)
+        r.add_post("/api/update", self.update_now)
+        r.add_post("/api/apk", self.upload)
         r.add_post("/api/devices/{id:[0-9a-f]{20}}/call", self.call)
         r.add_post("/api/devices/{id:[0-9a-f]{20}}", self.change)
         r.add_delete("/api/devices/{id:[0-9a-f]{20}}", self.revoke)
@@ -442,7 +567,7 @@ async def main(events: Events) -> int:
     await runner.setup()
     await web.TCPSite(runner, os.environ.get("LISTEN") or "0.0.0.0", PORT).start()
     log.info("Hermes Home server %s on port %d", VERSION, PORT)
-    tasks = [asyncio.create_task(app.poller())]
+    tasks = [asyncio.create_task(app.poller()), asyncio.create_task(app.updates.run())]
     if app.engine.enabled:
         tasks.append(asyncio.create_task(app.engine.load()))
     await stop.wait()
@@ -457,6 +582,9 @@ def command(name: str) -> int:
             return 0 if urllib.request.urlopen(f"http://127.0.0.1:{PORT}/health", timeout=4).status == 200 else 1
         except OSError:
             return 1
+    if name == "probe-gpu":
+        print(json.dumps(probe(DATA)), flush=True)
+        os._exit(0)
     admin = access.Admin(DATA)
     if name == "setup-code":
         print("The web UI is already set up. Forgot the password? Use: reset-password" if admin.configured() else admin.setup_code())

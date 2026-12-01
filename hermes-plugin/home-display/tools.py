@@ -4,10 +4,32 @@ from __future__ import annotations
 
 import base64
 import json
+import sys
 import time
+import types
 
-# Set by the running adapter; stays None in CLI processes without a gateway.
-ADAPTER = None
+# Hermes may load this plugin more than once in one process (per profile and per scan), so the running adapters are kept
+# outside the module: Hermes home -> adapter.
+_RUNNING: dict = sys.modules.setdefault("_home_display_running", types.ModuleType("_home_display_running")).__dict__.setdefault("adapters", {})
+
+
+def _home() -> str:
+    from hermes_constants import get_hermes_home
+    return str(get_hermes_home())
+
+
+def set_adapter(adapter) -> None:
+    if adapter is None:
+        _RUNNING.pop(_home(), None)
+    else:
+        _RUNNING[_home()] = adapter
+
+
+def adapter():
+    """The adapter of the active profile; None in processes without a gateway."""
+    return _RUNNING.get(_home()) or (next(iter(_RUNNING.values())) if len(_RUNNING) == 1 else None)
+
+
 _OFFLINE = {"error": "The gateway with the home_display platform is not running in this process."}
 
 DEVICES = {
@@ -51,15 +73,17 @@ def _store_image(result: dict) -> dict:
 
 
 def devices(args=None, **_) -> dict:
-    return _OFFLINE if ADAPTER is None else {"devices": ADAPTER.connected()}
+    a = adapter()
+    return _OFFLINE if a is None else {"devices": a.connected()}
 
 
 def call(args, default_device: str = "", **_) -> dict:
-    if ADAPTER is None:
+    a = adapter()
+    if a is None:
         return _OFFLINE
     target = str(args.get("device") or default_device)
     if not target:
-        online = ADAPTER.connected()
+        online = a.connected()
         if len(online) != 1:
             return {"error": "Name a device.", "devices": [d["id"] for d in online]}
         target = online[0]["id"]
@@ -69,7 +93,7 @@ def call(args, default_device: str = "", **_) -> dict:
             extra = json.loads(extra)
         except ValueError:
             return {"error": "args must be an object"}
-    return _store_image(ADAPTER.call_device(target, str(args.get("action", "")), extra or {}))
+    return _store_image(a.call_device(target, str(args.get("action", "")), extra or {}))
 
 
 def _tool_call(args, **_):
@@ -79,6 +103,9 @@ def _tool_call(args, **_):
 
 
 def register_tools(ctx) -> None:
+    from . import commands
+    ctx.register_tool(name=commands.TOOL["name"], toolset="home_display", schema=commands.TOOL, handler=commands.run,
+                      description=commands.TOOL["description"], emoji="⚙️")
     for schema, handler in ((DEVICES, lambda args, **_: json.dumps(devices(), ensure_ascii=False)), (CALL, _tool_call)):
         ctx.register_tool(name=schema["name"], toolset="home_display", schema=schema, handler=handler,
                           description=schema["description"], emoji="🏠")

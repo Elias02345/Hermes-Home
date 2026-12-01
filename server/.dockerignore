@@ -2,6 +2,9 @@
 !main.py
 !voice.py
 !access.py
+!updates.py
 !models.json
+!models-gpu.json
 !requirements.txt
+!requirements-cuda.txt
 !static

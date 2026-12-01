@@ -15,7 +15,7 @@ from gateway.platforms._shared import extra_or_secret
 from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.event import MessageEvent, MessageType
 
-from . import auth, hub, mcp_http, policy, tools, voice
+from . import auth, commands, hub, mcp_http, policy, sessions, tools, tunnel, voice
 from .store import Store
 
 logger = logging.getLogger(__name__)
@@ -28,6 +28,9 @@ class _Device:
     def __init__(self, ws, info: dict):
         self.ws, self.info = ws, info
         self.actions: list[str] = []
+        self.caps: dict = {}
+        self.greeted = False
+        self.via_server = isinstance(ws, tunnel.TunnelSocket)
         self.names: dict[str, str] = {}
         self.calls: dict[str, asyncio.Future] = {}
 
@@ -53,6 +56,11 @@ class HomeDisplayAdapter(BasePlatformAdapter):
         self._store: Store | None = None
         # device id -> open approval message; survives a reconnect of the device
         self._approvals: dict[str, dict] = {}
+        # chat id -> commands that run when the spoken answer is complete
+        self._after: dict[str, list[str]] = {}
+        # chats whose next status line is the result of such a command and is read aloud
+        self._aloud: dict[str, float] = {}
+        self._patched = False
 
     @property
     def authorization_is_upstream(self) -> bool:
@@ -66,8 +74,9 @@ class HomeDisplayAdapter(BasePlatformAdapter):
         from websockets.asyncio.server import serve
         self._loop = asyncio.get_running_loop()
         self._store = Store.open()
-        self._server = await serve(self._client, self.host, self.port, process_request=self._health, max_size=1 << 20)
-        tools.ADAPTER = self
+        if self.host != "off":
+            self._server = await serve(self._client, self.host, self.port, process_request=self._health, max_size=4 << 20)
+        tools.set_adapter(self)
         if self.mcp_port and self._mcp is None:
             try:
                 self._mcp = mcp_http.start("127.0.0.1", self.mcp_port)
@@ -78,7 +87,30 @@ class HomeDisplayAdapter(BasePlatformAdapter):
             self._hub.start()
         self._mark_connected()
         logger.info("home_display listening on %s:%s", self.host, self.port)
+        self._quick_streaming()
         return True
+
+    def _quick_streaming(self) -> None:
+        """Speech wants every few words, chats want calm edits. The interval belongs to the whole profile, so only
+        this platform's copy is changed. Without it answers just arrive in larger pieces."""
+        runner = getattr(self, "gateway_runner", None)
+        build = getattr(runner, "_build_stream_consumer_config", None)
+        if build is None or self._patched or getattr(build, "_home_display", False):
+            return
+
+        def quick(*a, **k):
+            out = build(*a, **k)
+            try:
+                source = k.get("source") or next((x for x in a if hasattr(x, "platform") and hasattr(x, "chat_id")), None)
+                if source is not None and source.platform.value == policy.PLATFORM:
+                    cfg = out[0] if isinstance(out, tuple) else out
+                    cfg.edit_interval, cfg.buffer_threshold, cfg.cursor = 0.15, 1, ""
+            except (AttributeError, TypeError):
+                pass
+            return out
+        quick._home_display = True
+        runner._build_stream_consumer_config = quick
+        self._patched = True
 
     def _set_home(self) -> None:
         """Reminders need a default device; without one Hermes would read a setup notice aloud."""
@@ -90,7 +122,7 @@ class HomeDisplayAdapter(BasePlatformAdapter):
             self.config.home_channel = HomeChannel(self.platform, f"{first['id']}:home", first["name"] or first["id"])
 
     async def disconnect(self) -> None:
-        tools.ADAPTER = None
+        tools.set_adapter(None)
         if self._hub:
             await self._hub.stop()
         if self._mcp:
@@ -136,7 +168,7 @@ class HomeDisplayAdapter(BasePlatformAdapter):
                     await self._on_message(dev, json.loads(raw))
                 except (ValueError, KeyError, TypeError, AttributeError) as e:
                     await dev.push(type="error", error=f"bad message: {e}")
-        except (ConnectionClosed, asyncio.TimeoutError):
+        except (ConnectionClosed, tunnel.Closed, asyncio.TimeoutError):
             pass
         finally:
             if dev:
@@ -178,7 +210,12 @@ class HomeDisplayAdapter(BasePlatformAdapter):
         kind = msg["type"]
         if kind == "hello":
             dev.actions = [str(a) for a in msg.get("actions", [])][:200]
-            await self._voice(dev)
+            dev.caps = msg["caps"] if isinstance(msg.get("caps"), dict) and len(json.dumps(msg["caps"])) < 4000 else {}
+            for p in (msg.get("people") or [])[:20]:
+                self._store.seen(f"p-{str(p['id'])[:40]}", str(p.get("name") or p["id"])[:60])
+            if not dev.greeted:
+                dev.greeted = True
+                await self._voice(dev)
         elif kind == "ticket":
             await self._voice(dev)
         elif kind == "utterance":
@@ -203,7 +240,7 @@ class HomeDisplayAdapter(BasePlatformAdapter):
         known = self._store.device(dev.info["id"])
         if known:
             try:
-                await dev.push(type="voice", url=self.voice_url, ticket=voice.ticket(self.voice_secret, known["public_key"]))
+                await dev.push(type="voice", url="" if dev.via_server else self.voice_url, ticket=voice.ticket(self.voice_secret, known["public_key"]))
             except ValueError as e:
                 logger.warning("home_display voice server: %s", e)
 
@@ -217,9 +254,20 @@ class HomeDisplayAdapter(BasePlatformAdapter):
         user = f"p-{str(sp['id'])[:40]}" if sure else policy.GUEST
         name = str(sp.get("name") or sp["id"])[:60] if sure else "Guest"
         dev.names[user] = name
-        source = self.build_source(chat_id=f"{dev.info['id']}:{user}", chat_name=dev.info["name"] or dev.info["id"],
+        person = None
+        if sure:
+            self._store.seen(user, name)
+            person = self._store.person(user)
+        link = (person or {}).get("link") or ""
+        source = self.build_source(chat_id=f"{dev.info['id']}:{user}{sessions.LINKED if link else ''}", chat_name=dev.info["name"] or dev.info["id"],
                                    chat_type="dm", user_id=user, user_name=name)
-        hint = f"Speaker: {name} (recognition: {level}). Room: {dev.info['room'] or 'unknown'}."
+        if link and not control:
+            await sessions.follow(self, source, link)
+        hint = f"Speaker: {name} (recognition: {level}). Room: {dev.info['room'] or 'unknown'}. This message was spoken to a voice display."
+        if msg.get("lang"):
+            hint += f" Answer in this language: {str(msg['lang'])[:5]}."
+        if link:
+            hint += " This is the same conversation as their chat; earlier messages may have been typed there."
         if level == "likely":
             hint += f" Probably {str(sp.get('name'))[:60]}; ask for confirmation before anything personal."
         event = MessageEvent(
@@ -237,8 +285,38 @@ class HomeDisplayAdapter(BasePlatformAdapter):
         logger.info("home_display: discarding the interrupted turn of %s", chat_id)
         await self._control(dev, chat_id, "/discard")
 
+    def may_command(self, user: str) -> bool:
+        """Voice commands for Hermes: people linked to their chat (they can do it there anyway) or allowed in the web UI."""
+        p = self._store.person(user) if user and user != policy.GUEST else None
+        return bool(p) and bool(p["admin"] if p["admin"] is not None else p["link"])
+
+    def after_turn(self, chat_id: str, command: str) -> None:
+        self._after.setdefault(chat_id, []).append(command)
+
+    async def read_command(self, chat_id: str, handler: str, args: str) -> str:
+        f = getattr(self.gateway_runner, handler, None)
+        if f is None:
+            return "not available in this Hermes version"
+        dev = self._devices.get(chat_id.split(":")[0])
+        user = chat_id.split(":", 1)[1].removesuffix(sessions.LINKED)
+        source = self.build_source(chat_id=chat_id, chat_name=dev.info["name"] if dev else chat_id, chat_type="dm", user_id=user, user_name=user)
+        out = await f(MessageEvent(text=f"/x {args}".strip(), message_type=MessageType.COMMAND, source=source,
+                                   message_id=str(uuid.uuid4()), user_id=user, allow_gateway_control=True))
+        return str(getattr(out, "text", out) or "")
+
+    async def _run_after(self, chat_id: str) -> None:
+        """The turn has ended a moment ago; Hermes then takes commands again."""
+        for command in self._after.pop(chat_id, []):
+            await asyncio.sleep(0.6)
+            dev = self._devices.get(chat_id.split(":")[0])
+            if not dev:
+                return
+            logger.info("home_display: voice command %s", command.split()[0])
+            self._aloud[chat_id] = asyncio.get_running_loop().time() + 60
+            await self._control(dev, chat_id, command)
+
     async def _control(self, dev: _Device, chat_id: str, command: str) -> None:
-        user = chat_id.split(":", 1)[1]
+        user = chat_id.split(":", 1)[1].removesuffix(sessions.LINKED)
         source = self.build_source(chat_id=chat_id, chat_name=dev.info["name"] or dev.info["id"], chat_type="dm",
                                    user_id=user, user_name=dev.names.get(user, user))
         await self.handle_message(MessageEvent(text=command, message_type=MessageType.COMMAND, source=source,
@@ -269,11 +347,16 @@ class HomeDisplayAdapter(BasePlatformAdapter):
         return True
 
     async def send_draft(self, chat_id, draft_id, content, metadata=None):
-        return await self._push(chat_id, type="delta", turn=str(draft_id), text=content)
+        # The typing cursor is meant for chats.
+        return await self._push(chat_id, type="delta", turn=str(draft_id), text=content.removesuffix(" ▉"))
 
     async def send(self, chat_id, content, reply_to=None, metadata=None):
         # Gateway status lines start with a symbol; they are logged on the device, never read aloud.
         kind = "notice" if _SYSTEM.match(content or "") or "/discard" in (content or "") else "final"
+        if self._aloud.pop(chat_id, 0) > asyncio.get_running_loop().time():
+            text = commands.speakable(content)
+            if text:
+                return await self._push(chat_id, type="final", id=str(uuid.uuid4()), text=text, reply_to=reply_to)
         if kind == "notice" and "/discard" in content:
             asyncio.get_running_loop().create_task(self._recover(chat_id))
         return await self._push(chat_id, type=kind, id=str(uuid.uuid4()), text=content, reply_to=reply_to)
@@ -284,6 +367,8 @@ class HomeDisplayAdapter(BasePlatformAdapter):
     async def on_processing_complete(self, event, outcome) -> None:
         self._approvals.pop(event.source.chat_id.split(":")[0], None)
         await self._push(event.source.chat_id, type="state", state="idle", outcome=outcome.value)
+        if self._after.get(event.source.chat_id):
+            asyncio.get_running_loop().create_task(self._run_after(event.source.chat_id))
 
     def step(self, chat_id: str, text: str) -> None:
         """Called from tool threads; only decoration, so failures do not matter."""
@@ -295,7 +380,7 @@ class HomeDisplayAdapter(BasePlatformAdapter):
 
     def connected(self) -> list[dict]:
         return [{"id": d.info["id"], "name": d.info["name"], "room": d.info["room"],
-                 "actions": [x for x in d.actions if not x.startswith("settings_")]}
+                 "actions": [x for x in d.actions if not x.startswith(hub.PEOPLE_ONLY)]}
                 for d in list(self._devices.values())]
 
     async def rename(self, device_id: str, name: str, room: str) -> dict:
@@ -316,8 +401,8 @@ class HomeDisplayAdapter(BasePlatformAdapter):
 
     def call_device(self, target: str, action: str, args: dict) -> dict:
         """Blocking; called from tool worker threads, never from the gateway loop."""
-        if action.startswith("settings_"):
-            return {"error": "Settings are changed by people, not by the agent."}
+        if action.startswith(hub.PEOPLE_ONLY):
+            return {"error": "Settings and updates are for people, not for the agent."}
         return asyncio.run_coroutine_threadsafe(self.call_async(target, action, args), self._loop).result(CALL_TIMEOUT + 5)
 
     async def call_async(self, target: str, action: str, args: dict) -> dict:

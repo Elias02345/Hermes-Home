@@ -59,6 +59,9 @@ class VoiceService : Service() {
         if (!(Prefs.voiceServer && Prefs.voiceSeen)) loadTts()
         // Without the server the voice on this device takes over; loaded only when needed.
         watch = Hub.scope.launch { VoiceServer.state.collectLatest { if (it != Link.ONLINE) { delay(20_000); if (speech.synth == null) loadTts() } } }
+        // Tell Hermes again once it is known who does what.
+        Hub.scope.launch { VoiceServer.state.collectLatest { delay(3000); HermesClient.hello() } }
+        Hub.scope.launch { app.people.list.collectLatest { delay(2000); HermesClient.hello() } }
         Root.keepControl(this)
         Timers.start(this)
         DisplayControl.start(this)
@@ -72,7 +75,7 @@ class VoiceService : Service() {
         m.awaitStorage()
         // One after the other, so the speed measurement is not distorted.
         for (i in 0 until 90) { if (engine?.settled != false) break; Thread.sleep(500) }
-        if (speech.synth == null && m.has("supertonic")) runCatching { if (Prefs.guarded("tts") { speech.synth = Synth(m) }) Hub.note("Stimme geladen") else Hub.note("Stimme übersprungen (Absturz beim Laden)") }.onFailure { Hub.note("TTS: $it") }
+        if (speech.synth == null && m.has("supertonic")) runCatching { if (Prefs.guarded("tts") { speech.synth = Synth(m) }) { Hub.note("Stimme geladen"); HermesClient.hello() } else Hub.note("Stimme übersprungen (Absturz beim Laden)") }.onFailure { Hub.note("TTS: $it") }
     }
 
     /** After a model download. */

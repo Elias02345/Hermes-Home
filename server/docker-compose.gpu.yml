@@ -1,0 +1,14 @@
+# Extra for NVIDIA cards (TAG ending in -cuda):
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d
+# or put COMPOSE_FILE=docker-compose.yml:docker-compose.gpu.yml into .env
+services:
+  server:
+    environment:
+      GPU: ${GPU:-auto}
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
