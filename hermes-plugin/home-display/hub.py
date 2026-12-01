@@ -20,11 +20,12 @@ from .store import CODE_TTL
 from .tunnel import TunnelSocket
 
 logger = logging.getLogger(__name__)
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 PEOPLE_ONLY = ("settings_", "app_update")
 # No screen contents, no notifications, no operating of apps: the web UI manages devices, it does not watch people.
 ACTIONS = frozenset({"status", "announce", "volume_set", "brightness_set", "screen_off", "screen_clear", "home", "media_play", "media_pause", "media_next",
-                     "media_previous", "play_stop", "timer_list", "timer_cancel", "dnd_set", "reboot", "settings_get", "settings_set", "app_update"})
+                     "media_previous", "media_seek", "media_search", "media_browse", "media_play_id", "play_url", "play_stop", "timer_list", "timer_set", "timer_cancel", "dnd_set", "torch_set", "bluetooth_set",
+                     "screen_show", "screen_draw", "app_open", "url_open", "reboot", "settings_get", "settings_set", "app_update"})
 
 
 def lan_ip() -> str:
@@ -192,5 +193,6 @@ class HubLink:
             action = str(args["action"])
             if action not in ACTIONS:
                 return {"error": "action not allowed"}
-            return await self.a.call_async(did, action, args.get("args") or {})
+            # Controls belong to the agent's own drawings.
+            return await self.a.call_async(did, action, {k: v for k, v in (args.get("args") or {}).items() if k not in ("controls", "watch", "interactive")})
         return {"error": "unknown operation"}

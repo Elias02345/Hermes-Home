@@ -28,6 +28,7 @@ from urllib.parse import quote, urlsplit
 from aiohttp import WSMsgType, web
 
 import access
+from homeassistant import HomeAssistant
 from updates import MAX_APK, Updates, number
 from voice import LANGUAGES, MAX_TEXT, Engine, Session, probe
 
@@ -129,9 +130,11 @@ class App:
         self.engine = Engine(DATA, (os.environ.get("VOICE") or "on").lower() not in ("off", "0", "false"), steps, (os.environ.get("GPU") or "auto").lower())
         self.updates = Updates(DATA, self.settings)
         self.plugin = Plugin()
+        self.ha = HomeAssistant(DATA, self.plugin, self.limit, VERSION)
         self.started = time.time()
         self.viewed = 0.0
         self.displays = 0
+        self.ha.poll = self.poll
 
     # ---- web UI ----
 
@@ -479,25 +482,28 @@ class App:
                     if not f.done():
                         f.set_result({"error": "Hermes disconnected"})
                 log.info("Hermes disconnected")
+                asyncio.create_task(self.ha.offline())
         return ws
 
     async def poll(self, did: str) -> None:
         r = await self.plugin.ask("call", 12, device=did, action="status", args={})
         if isinstance(r, dict) and "error" not in r:
             self.plugin.status[did] = {**r, "at": int(time.time())}
+            await self.ha.changed(did)
 
     async def poller(self) -> None:
         """Device details, only while somebody looks at the page."""
         while True:
             await asyncio.sleep(3)
-            watched = time.time() - self.viewed < 30
+            watched = time.time() - self.viewed < 30 or self.ha.clients
             if not self.plugin.online() or not (watched or (self.updates.in_window() and int(time.time()) % 300 < 3)):
                 continue
             try:
                 r = await self.plugin.ask("devices", 8)
                 now = time.time()
+                await self.ha.devices(r.get("devices", []))
                 for d in r.get("devices", []):
-                    if d.get("online") and now - self.plugin.status.get(d["id"], {}).get("at", 0) > 15:
+                    if d.get("online") and now - self.plugin.status.get(d["id"], {}).get("at", 0) > (4 if self.ha.clients else 15):
                         await self.poll(d["id"])
                     offer = self.updates.due(d["id"], self.plugin.status.get(d["id"], {})) if d.get("online") and d["id"] in self.plugin.status else None
                     if offer:
@@ -514,6 +520,9 @@ class App:
         r.add_get("/health/hermes", self.hermes_health)
         r.add_get("/plugin", self.plugin_socket)
         r.add_get("/display", self.line)
+        r.add_get("/ha", self.ha.socket)
+        r.add_get("/api/ha", self.ha.info)
+        r.add_post("/api/ha", self.ha.manage)
         r.add_get("/apk/{sha:[0-9a-f]{64}}.apk", self.apk)
         for n in ("app.js", "style.css", "icon.svg"):
             r.add_get(f"/{n}", lambda q, n=n: static(n))

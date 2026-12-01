@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# Creates a Hermes Home VM on a Proxmox VE host: Ubuntu 24.04, graphics card passed through, everything installed by
+# Creates a Hermes Home VM on a Proxmox VE host: Ubuntu 26.04, graphics card passed through, everything installed by
 # install.sh on the first boot. Changes nothing on the host itself; it only tells you what is missing.
 #   bash proxmox-vm.sh --ssh-key ~/.ssh/id_ed25519.pub [--gpu 01:00] [--vmid 120] [--storage local-lvm] [--bridge vmbr0]
-#                      [--cores 4] [--memory 6144] [--disk 40] [--ip 192.168.1.60/24,gw=192.168.1.1] [--version v0.4.0]
+#                      [--cores 4] [--memory 6144] [--disk 40] [--ip 192.168.1.60/24,gw=192.168.1.1] [--version v0.5.0]
 set -Eeuo pipefail
 [[ ${EUID} -eq 0 ]] || { echo "[FATAL] run as root on the Proxmox host" >&2; exit 1; }
 command -v qm >/dev/null && command -v pvesm >/dev/null || { echo "[FATAL] this is not a Proxmox VE host" >&2; exit 1; }
 
-VERSION="v0.4.0" VMID="" NAME="hermes-home" CORES=4 MEMORY=6144 DISK=40 STORAGE="local-lvm" BRIDGE="vmbr0" GPU="" KEY="" IP="dhcp" SNIPPETS="local"
+VERSION="v0.5.0" VMID="" NAME="hermes-home" CORES=4 MEMORY=6144 DISK=40 STORAGE="local-lvm" BRIDGE="vmbr0" GPU="" KEY="" IP="dhcp" SNIPPETS="local"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) VERSION="$2" ;; --vmid) VMID="$2" ;; --name) NAME="$2" ;; --cores) CORES="$2" ;; --memory) MEMORY="$2" ;; --disk) DISK="$2" ;;
@@ -59,15 +59,15 @@ fi
 
 # ---- image ----
 CACHE=/var/lib/vz/template/cache; mkdir -p "$CACHE"
-IMG="$CACHE/noble-server-cloudimg-amd64.img"; BASE=https://cloud-images.ubuntu.com/releases/noble/release
+IMG="$CACHE/resolute-server-cloudimg-amd64.img"; BASE=https://cloud-images.ubuntu.com/releases/resolute/release
 SUM="$(curl -fsSL --retry 5 "$BASE/SHA256SUMS" | grep -E '[ *]ubuntu-24\.04-server-cloudimg-amd64\.img$' | cut -d' ' -f1)"
 [[ ${#SUM} -eq 64 ]] || fail "checksum of the Ubuntu image not found"
 if [[ ! -f "$IMG" ]] || ! echo "$SUM  $IMG" | sha256sum -c --quiet 2>/dev/null; then
-  curl -fL --retry 5 -o "$IMG.part" "$BASE/ubuntu-24.04-server-cloudimg-amd64.img"
+  curl -fL --retry 5 -o "$IMG.part" "$BASE/ubuntu-26.04-server-cloudimg-amd64.img"
   echo "$SUM  $IMG.part" | sha256sum -c --quiet || fail "Ubuntu image: checksum mismatch"
   mv "$IMG.part" "$IMG"
 fi
-ok "Ubuntu 24.04 image"
+ok "Ubuntu 26.04 image"
 
 SNIP_DIR="$(dirname "$(pvesm path "$SNIPPETS:snippets/x.yaml")")"; mkdir -p "$SNIP_DIR"
 cat >"$SNIP_DIR/hermes-home-$VMID.yaml" <<EOF

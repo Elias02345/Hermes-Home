@@ -6,30 +6,36 @@ The server is always the same container. The scripts only prepare the machine ar
 
 ```bash
 mkdir -p /root/hermes-home/data && cd /root/hermes-home
-B=https://raw.githubusercontent.com/Elias02345/Hermes-Home/v0.4.0/server
+B=https://raw.githubusercontent.com/Elias02345/Hermes-Home/v0.5.0/server
 curl -fsSLO $B/docker-compose.yml && curl -fsSLO $B/docker-compose.gpu.yml && curl -fsSL $B/.env.example -o .env
 docker compose up -d
 ```
 
-## VM or bare metal (Debian 12/13, Ubuntu 22.04/24.04)
+## Ubuntu Server, VM or bare metal: one line
+
+Ubuntu Server 26.04 (also 24.04, 22.04, Debian 12 and 13), with or without an NVIDIA card:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/Elias02345/Hermes-Home/v0.4.0/install.sh
-sudo bash install.sh
+curl -fsSL https://raw.githubusercontent.com/Elias02345/Hermes-Home/main/install.sh | sudo bash
 ```
 
-Installs Docker, finds an NVIDIA card, installs driver and container toolkit, creates `/root/hermes-home` with a generated secret and starts at boot. After a fresh driver it asks for one reboot. Running it again with `--version vX.Y.Z` updates; `data/` and `.env` stay.
+Installs Docker, finds an NVIDIA card, installs the right driver and the container toolkit, creates `/root/hermes-home` with a generated secret, starts now and at every boot, and prints address and setup code. After a fresh driver one restart is needed (`sudo reboot`); until then, and whenever the card does not work, the server runs on the CPU.
+
+- Options: `… | sudo bash -s -- --bind 192.168.1.10 --no-gpu --no-voice --version v0.5.0`
+- Update or repair: the same line again. `data/` and `.env` stay; before that a backup of both without models goes to `/root/hermes-home/backup`.
+- State: `sudo /root/hermes-home/doctor.sh`, with `--repair` it also tries to fix.
+- On Ubuntu the driver comes as finished modules signed by Canonical (works with Secure Boot, follows kernel updates). Docker from the snap store cannot use graphics cards and is refused.
 
 ## Proxmox VE
 
 On the Proxmox host, as root:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/Elias02345/Hermes-Home/v0.4.0/proxmox-vm.sh
+curl -fsSLO https://raw.githubusercontent.com/Elias02345/Hermes-Home/v0.5.0/proxmox-vm.sh
 bash proxmox-vm.sh --ssh-key ~/.ssh/id_ed25519.pub --ip 192.168.1.60/24,gw=192.168.1.1
 ```
 
-Creates an Ubuntu 24.04 VM (4 cores, 6 GB RAM, 40 GB disk), passes the NVIDIA card through and lets `install.sh` run on the first boot. It changes nothing on the host: if IOMMU is off, snippets are not allowed, or the card shares its IOMMU group with something else, it says what to do and stops. `--gpu 01:00` chooses a card, `--gpu none` does without.
+Creates an Ubuntu 26.04 VM (4 cores, 6 GB RAM, 40 GB disk), passes the NVIDIA card through and lets `install.sh` run on the first boot. It changes nothing on the host: if IOMMU is off, snippets are not allowed, or the card shares its IOMMU group with something else, it says what to do and stops. `--gpu 01:00` chooses a card, `--gpu none` does without.
 
 ## Graphics card
 
@@ -39,7 +45,7 @@ Use the image tag ending in `-cuda` and `docker-compose.gpu.yml` (`install.sh` d
 - At the start a separate process loads both models on the card and measures. Only what is really faster there moves; if the card fails, the CPU takes over and the web UI shows why (*Server → Graphics card*). `GPU=off` switches it off.
 - 4 GB of memory are enough for both models. One job runs at a time, and finished questions come before interim transcripts.
 
-**GTX 900 and 10 series (GTX 1050 Ti and others):** driver branch 580 is the last one that supports them, with the closed kernel modules; `install.sh` picks that. The image stays on CUDA 12 with cuDNN 9.10, because newer cuDNN versions dropped these cards. Pass-through needs Secure Boot off in the VM (the script does that), since the module is unsigned.
+**GTX 900 and 10 series (GTX 1050 Ti and others):** driver branch 580 is the last one that supports them, with the closed kernel modules; `install.sh` picks that. The image stays on CUDA 12 with cuDNN 9.10, because newer cuDNN versions dropped these cards. 
 
 ## Connect Hermes
 

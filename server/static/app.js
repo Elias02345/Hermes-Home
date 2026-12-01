@@ -13,7 +13,7 @@ const DE = {
   "Version of this APK, e.g. 0.4.0": "Version dieser APK, z. B. 0.4.0", "Displays only accept an APK signed like the installed app.": "Displays nehmen nur eine APK mit derselben Signatur wie die installierte App an.", "Update the app": "App aktualisieren", "update available": "Update verfügbar",
   "A newer server version is available": "Eine neuere Serverversion ist verfügbar", "Uploaded": "Hochgeladen", "source": "Quelle", "Language": "Sprache", "like the phone": "wie das Handy", "Wake words (comma)": "Aktivierungswörter (Komma)", "Name alone is enough": "Name allein genügt",
   "automatic ": "automatisch", "device": "Gerät", "server": "Server", "cores": "Kerne", "through the server": "über den Server", "direct": "direkt", "Update": "Update", "Wake word": "Aktivierungswort",
-  "Displays": "Displays", "Server": "Server", "Log": "Protokoll", "Account": "Konto", "Sign in": "Anmelden", "Password": "Passwort", "Sign out": "Abmelden",
+  "Displays": "Displays", "Server": "Server", "Log": "Protokoll", "Account": "Konto", "Music app (e.g. amazon music)": "Musik-App (z. B. amazon music)", "Hints and small pleasures": "Hinweise und kleine Freuden", "The old token stops working. Continue?": "Der alte Token gilt dann nicht mehr. Fortfahren?", "New token": "Neuer Token", "Create token": "Token erzeugen", "Token, shown only now": "Token, wird nur jetzt angezeigt", "Remove access": "Zugang entfernen", "Remove the access of Home Assistant?": "Den Zugang von Home Assistant entfernen?", "Connected. Every display is a device with a speaker, sensors and switches.": "Verbunden. Jedes Display ist ein Gerät mit Lautsprecher, Sensoren und Schaltern.", "Brings every display into Home Assistant as a speaker, with sensors and switches. Install the integration with HACS and enter the address of this server and the token.": "Bringt jedes Display als Lautsprecher mit Sensoren und Schaltern in Home Assistant. Die Integration über HACS installieren und die Adresse dieses Servers und den Token eintragen.", "Sign in": "Anmelden", "Password": "Passwort", "Sign out": "Abmelden",
   "Sign out everywhere": "Überall abmelden", "Set up Hermes Home": "Hermes Home einrichten", "Setup code": "Einrichtungscode", "New password": "Neues Passwort",
   "Repeat password": "Passwort wiederholen", "Current password": "Aktuelles Passwort", "Change password": "Passwort ändern", "Continue": "Weiter",
   "On the host, run this in the server folder to see the code:": "Auf dem Host im Serverordner ausführen, um den Code zu sehen:",
@@ -266,7 +266,7 @@ async function pair(url) {
 }
 
 const PLACE = x => t(x === "auto" ? "automatic" : x);
-const FIELDS = [["language", "Language", "select", ["", "de", "en", "fr", "es"], x => ({ "": t("like the phone"), de: "Deutsch", en: "English", fr: "Français", es: "Español" })[x]], ["wakeWords", "Wake words (comma)", "text"], ["wakeBare", "Name alone is enough", "bool"],
+const FIELDS = [["language", "Language", "select", ["", "de", "en", "fr", "es"], x => ({ "": t("like the phone"), de: "Deutsch", en: "English", fr: "Français", es: "Español" })[x]], ["wakeWords", "Wake words (comma)", "text"], ["wakeBare", "Name alone is enough", "bool"], ["hints", "Hints and small pleasures", "bool"], ["musicApp", "Music app (e.g. amazon music)", "text"],
   ["placeStt", "Recognition", "select", ["auto", "device", "server"], PLACE], ["placeTts", "Speech", "select", ["auto", "device", "server"], PLACE], ["placeSpeaker", "Who speaks", "select", ["auto", "device", "server"], PLACE], ["ttsVoice", "Voice", "select", [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], x => String(x + 1)], ["ttsSpeed", "Speed", "range", 0.8, 1.4, 0.05], ["ttsVolume", "Voice volume", "range", 10, 100, 5, "%"], ["chimes", "Chimes", "bool"],
   ["wakeThreshold", "Wake word threshold", "range", 0.2, 0.9, 0.05], ["textWake", "Wake word in text, too", "bool"], ["followUpSec", "Follow-up without wake word", "range", 0, 15, 1, "s"], ["endSilenceMs", "Pause that ends a sentence", "range", 400, 1600, 100, "ms"],
   ["echoCancel", "Echo cancellation", "bool"], ["voiceServer", "Use voice server", "bool"], ["ambientAfterSec", "Dim after", "range", 15, 300, 5, "s"], ["blackAfterMin", "Black after", "range", 1, 120, 1, "min"], ["nightClock", "Red night clock", "bool"],
@@ -350,12 +350,25 @@ async function drawLog() {
   const m = await api("GET", "log"); if (m.error || page !== "Log") return;
   view.replaceChildren(h("section", { class: "card stack" }, h("p", { class: "faint" }, t("Nothing said is logged.")), h("div", { class: "log", tabIndex: 0 }, m.lines.reverse().map(l => h("div", { class: l.level }, new Date(l.t * 1000).toLocaleTimeString(lang) + "  " + l.text)))));
 }
+function haCard() {
+  const box = h("section", { class: "card stack", "aria-label": "Home Assistant" });
+  const show = async (token) => {
+    const m = await api("GET", "ha"); if (m.error) return;
+    const make = h("button", { class: m.token ? "" : "primary", onclick: async () => { const go = async () => { const r = await api("POST", "ha", {}); if (r.error) toast(r.error); else show(r.token); }; m.token ? confirmBox(t("New token"), t("The old token stops working. Continue?"), t("New token"), go) : go(); } }, t(m.token ? "New token" : "Create token"));
+    box.replaceChildren(...[h("h2", {}, "Home Assistant"),
+      h("p", { class: "dim" }, t(m.clients ? "Connected. Every display is a device with a speaker, sensors and switches." : "Brings every display into Home Assistant as a speaker, with sensors and switches. Install the integration with HACS and enter the address of this server and the token.")),
+      token && h("label", {}, t("Token, shown only now"), h("input", { readOnly: true, value: token, onfocus: e => e.target.select() })),
+      h("div", { class: "row" }, make, m.token && h("button", { class: "text danger", onclick: () => confirmBox(t("Remove access"), t("Remove the access of Home Assistant?"), t("Remove access"), async () => { await api("POST", "ha", { remove: true }); show(); }) }, t("Remove access")))].filter(Boolean));
+  };
+  show(); return box;
+}
 function account() {
   const pick = h("select", { "aria-label": t("Language"), onchange: () => { lang = pick.value; localStorage.setItem("lang", lang); start(); } }, [["en", "English"], ["de", "Deutsch"]].map(([v, n]) => h("option", { value: v, selected: v === lang }, n)));
   return h("div", { class: "grid" },
     h("section", { class: "card stack" }, h("h2", {}, t("Change password")), form([["old", "Current password", "password", "current-password"], ["new", "New password", "password", "new-password"], ["again", "Repeat password", "password", "new-password"]], "Save", async v => {
       if (v.new !== v.again) return t("The passwords differ."); const m = await api("POST", "password", v); if (m.error) return say(m); toast(t("Saved")); draw(true);
     }), h("p", { class: "faint" }, t("Forgot it? On the host:"), " ", h("code", {}, "docker compose exec server python main.py reset-password"))),
+    haCard(),
     h("section", { class: "card stack" }, h("h2", {}, t("Language")), pick, h("div", { class: "row" }, h("button", { onclick: async () => { await api("POST", "logout"); start(); } }, t("Sign out")), h("button", { onclick: async () => { await api("POST", "logout", { everywhere: true }); start(); } }, t("Sign out everywhere")))));
 }
 

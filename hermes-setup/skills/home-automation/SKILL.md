@@ -1,7 +1,7 @@
 ---
 name: home-automation
 description: "Home Assistant by voice: devices, scenes, automations."
-version: 0.4.0
+version: 0.5.0
 author: Elias Kanakidis
 metadata:
   hermes:

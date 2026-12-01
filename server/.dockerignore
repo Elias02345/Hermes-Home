@@ -3,6 +3,7 @@
 !voice.py
 !access.py
 !updates.py
+!homeassistant.py
 !models.json
 !models-gpu.json
 !requirements.txt

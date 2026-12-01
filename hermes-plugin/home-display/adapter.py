@@ -15,7 +15,7 @@ from gateway.platforms._shared import extra_or_secret
 from gateway.platforms.base import BasePlatformAdapter, SendResult
 from gateway.platforms.event import MessageEvent, MessageType
 
-from . import auth, commands, hub, mcp_http, policy, sessions, tools, tunnel, voice
+from . import auth, commands, controls, hub, mcp_http, policy, sessions, tools, tunnel, voice
 from .store import Store
 
 logger = logging.getLogger(__name__)
@@ -71,6 +71,9 @@ class HomeDisplayAdapter(BasePlatformAdapter):
         # chats whose next status line is the result of such a command and is read aloud
         self._aloud: dict[str, float] = {}
         self._patched = False
+        # what the sliders and buttons of the open drawings may do
+        self.controls = controls.Controls(self)
+        self._touches: set[asyncio.Task] = set()
 
     @property
     def authorization_is_upstream(self) -> bool:
@@ -238,10 +241,31 @@ class HomeDisplayAdapter(BasePlatformAdapter):
             open_ = self._approvals.pop(dev.info["id"], None)
             if open_:
                 await self._control(dev, open_["chat"], "/approve" if msg.get("choice") == "once" else "/deny")
+        elif kind == "control":
+            t = asyncio.create_task(self._control_touched(dev, msg))
+            self._touches.add(t)
+            t.add_done_callback(self._touches.discard)
+        elif kind == "drawing_closed":
+            self.controls.closed(dev.info["id"])
         elif kind == "result":
             f = dev.calls.pop(str(msg["id"]), None)
             if f and not f.done():
                 f.set_result(msg.get("result"))
+
+    async def _control_touched(self, dev: _Device, msg: dict) -> None:
+        try:
+            r = await self.controls.set(dev, str(msg.get("name"))[:40], msg.get("value"))
+        except Exception as e:
+            logger.warning("home_display control: %s", e)
+            r = {"error": "failed"}
+        try:
+            await dev.push(type="control_result", id=msg.get("id"), result=r)
+        except Exception:
+            pass
+
+    async def touched(self, dev: _Device, text: str) -> None:
+        """A button of a drawing that asks the agent something. Nobody knows whose finger it was."""
+        await self._turn(dev, {"text": text, "speaker": {}}, text.lstrip("/").strip())
 
     async def _voice(self, dev: _Device) -> None:
         """Tells the device where its voice server is. Without one the device does everything itself."""
@@ -423,12 +447,22 @@ class HomeDisplayAdapter(BasePlatformAdapter):
             return {"error": f"no connected device '{target}'"}
         if action not in dev.actions:
             return {"error": f"unknown action '{action}'", "actions": dev.actions}
+        if action == "screen_draw":
+            try:
+                self.controls.declare(dev.info["id"], args := dict(args))
+            except ValueError as e:
+                return {"error": str(e)}
+        elif action == "screen_clear":
+            self.controls.closed(dev.info["id"])
 
         cid = uuid.uuid4().hex
         fut = dev.calls[cid] = asyncio.get_running_loop().create_future()
         try:
             await dev.push(type="call", id=cid, action=action, args=args)
-            return await asyncio.wait_for(fut, CALL_TIMEOUT)
+            r = await asyncio.wait_for(fut, CALL_TIMEOUT)
+            if action == "screen_draw":
+                self.controls.start(dev.info["id"])
+            return r
         except asyncio.TimeoutError:
             return {"error": "device did not answer in time"}
         except Exception as e:

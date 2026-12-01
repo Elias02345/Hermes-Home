@@ -6,7 +6,7 @@ Tell the user to send you this ZIP, or put it on the Hermes host, and say: *"Ric
 
 ## What it changes
 
-- The **profile the user already chats with** (usually `default`): the displays then share its memory, skills and conversations. The plugin `home-display`, five skills, streaming, and for the displays a short tool list without terminal and files. Other chats keep their settings.
+- The **profile the user already chats with** (usually `default`): the displays then share its memory, skills and conversations. The plugin `home-display`, seven skills, streaming, and for the displays a short tool list without terminal and files. Other chats keep their settings.
 - Only if the user wants the displays separate: `--profile home` creates a profile of its own (copy of model, keys and skills; own memory and conversations).
 - Optional: the Hermes Home server as a Docker container (port 8657: web UI to manage the displays, plus recognition and speech), and `ha-mcp` for Home Assistant.
 
@@ -40,7 +40,7 @@ python3 setup.py apply --bind 192.168.1.50 --server ws://192.168.1.60:8657   # s
 
 - People: their voice is learned at a display. Then the user opens the web UI, *People*, and chooses which chat each person's voice continues (for example their Telegram chat). From then on it is one conversation.
 - Linked people may operate Hermes by voice ("switch the model to codex"); the plugin offers you the tool `hermes_command` for that.
-- Graphics card: on a machine or VM with an NVIDIA card the server is installed with `install.sh` from the repository; see its docs/SERVER.md.
+- Graphics card: on a machine or VM with an NVIDIA card the server is installed with one line (`curl -fsSL https://raw.githubusercontent.com/Elias02345/Hermes-Home/main/install.sh | sudo bash`, run by the user); see docs/SERVER.md.
 
 ## Special cases
 

@@ -13,7 +13,7 @@ ARG APP_VERSION=dev
 LABEL org.opencontainers.image.source=https://github.com/Elias02345/Hermes-Home       org.opencontainers.image.description="Hermes Home server: control center, speech and the link between displays and Hermes"
 ENV PYTHONPATH=/deps PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 APP_VERSION=$APP_VERSION
 WORKDIR /app
-COPY main.py voice.py access.py updates.py models.json models-gpu.json ./
+COPY main.py voice.py access.py updates.py homeassistant.py models.json models-gpu.json ./
 COPY static ./static
 EXPOSE 8657
 # Long start period: the first start downloads the models.

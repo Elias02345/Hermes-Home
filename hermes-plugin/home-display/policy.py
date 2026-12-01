@@ -6,7 +6,7 @@ GUEST = "guest"
 PLATFORM = "home_display"
 # Device actions a guest (or an uncertain voice) may trigger.
 GUEST_ACTIONS = frozenset({"timer_set", "timer_cancel", "timer_list", "volume_set", "media_pause", "media_play", "media_next",
-                           "media_previous", "media_search", "screen_show", "screen_draw", "screen_run", "screen_clear"})
+                           "media_previous", "media_seek", "media_search", "screen_show", "screen_draw", "screen_run", "screen_clear"})
 GUEST_TOOLS = frozenset({"home_devices", "home_device_call", "web_search", "clarify", "tool_search", "tool_describe"})
 
 # Short German status lines for the display while the agent works.
@@ -45,6 +45,9 @@ def decide(platform: str, user_id: str, tool: str, args: dict | None) -> str | N
     if tool not in GUEST_TOOLS:
         return f"Guests may not use {tool}."
     action = (args or {}).get("action")
+    inner = (args or {}).get("args")
+    if tool == "home_device_call" and action == "screen_draw" and (isinstance(inner, str) or isinstance(inner, dict) and (inner.get("controls") or inner.get("watch"))):
+        return "Guests may not draw controls or house data."
     if tool == "home_device_call" and action not in GUEST_ACTIONS:
         return f"Guests may not run the device action {action}."
     return None

@@ -1,7 +1,7 @@
 ---
 name: hermes-home-admin
 description: "Install, pair, check, update and repair Hermes Home."
-version: 0.4.0
+version: 0.5.0
 author: Elias Kanakidis
 metadata:
   hermes:
