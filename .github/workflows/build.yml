@@ -53,11 +53,11 @@ jobs:
           pip install -q aiohttp==3.14.5
           export VOICE_SECRET="$(openssl rand -hex 32)"
           mkdir data
-          docker run -d --name t --read-only --tmpfs /tmp --cap-drop ALL --user "$(id -u):$(id -g)" -v "$PWD/data:/data" -e VOICE=off -e VOICE_SECRET -p 127.0.0.1:8657:8657 hermes-home:test
+          docker run -d --name hhtest --read-only --tmpfs /tmp --cap-drop ALL --user "$(id -u):$(id -g)" -v "$PWD/data:/data" -e VOICE=off -e VOICE_SECRET -p 127.0.0.1:8657:8657 hermes-home:test
           for i in $(seq 1 20); do curl -fs http://127.0.0.1:8657/health && break; sleep 1; done
-          export SETUP_CODE="$(docker exec t python main.py setup-code)"
-          python server/test_web.py http://127.0.0.1:8657 || { docker logs t; exit 1; }
-          docker stop -t 10 t && test "$(docker inspect -f '{{.State.ExitCode}}' t)" = 0
+          export SETUP_CODE="$(docker exec hhtest python main.py setup-code)"
+          python server/test_web.py http://127.0.0.1:8657 || { docker logs hhtest; exit 1; }
+          docker stop -t 10 hhtest && test "$(docker inspect -f '{{.State.ExitCode}}' hhtest)" = 0
       - uses: docker/login-action@v3
         if: github.event_name == 'push'
         with:
