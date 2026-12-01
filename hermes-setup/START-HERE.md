@@ -6,7 +6,7 @@ Tell the user to send you this ZIP, or put it on the Hermes host, and say: *"Ric
 
 ## What it changes
 
-- The **profile the user already chats with** (usually `default`): the displays then share its memory, skills and conversations. The plugin `home-display`, four skills, streaming, and for the displays a short tool list without terminal and files. Other chats keep their settings.
+- The **profile the user already chats with** (usually `default`): the displays then share its memory, skills and conversations. The plugin `home-display`, five skills, streaming, and for the displays a short tool list without terminal and files. Other chats keep their settings.
 - Only if the user wants the displays separate: `--profile home` creates a profile of its own (copy of model, keys and skills; own memory and conversations).
 - Optional: the Hermes Home server as a Docker container (port 8657: web UI to manage the displays, plus recognition and speech), and `ha-mcp` for Home Assistant.
 

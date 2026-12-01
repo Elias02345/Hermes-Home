@@ -6,7 +6,7 @@ author: Elias Kanakidis
 metadata:
   hermes:
     tags: [smart-home, voice, display, android]
-    related_skills: [home-automation, home-music]
+    related_skills: [home-automation, home-music, home-display-drawing]
 ---
 
 # Home display control
@@ -33,7 +33,7 @@ Nobody can type a slash command on a wall. If the user asks for one in their own
 
 ## Showing things
 
-Lists, recipes, tables and pictures go to `screen_show` (`items`, `text`, `image`, `url`, `seconds`); speak only the gist in one to three short sentences.
+Values, comparisons, charts and anything visual: draw it with `screen_draw` (skill `home-display-drawing`). Plain lists, recipes, long text and pictures go to `screen_show` (`items`, `text`, `image`, `url`, `seconds`); speak only the gist in one to three short sentences.
 
 ## Never
 

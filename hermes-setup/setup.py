@@ -48,7 +48,7 @@ HA_MCP = "ha-mcp==@HA_MCP_VERSION@"
 WS_PORT, MCP_PORT, VOICE_PORT = 8655, 8656, 8657
 DEFAULT_TAG = "@TAG@"
 TOOLSETS = ["web", "home_display", "homeassistant", "memory", "todo", "cronjob", "session_search", "vision", "clarify"]
-SKILLS = ["home-display-control", "home-automation", "home-music", "hermes-home-admin"]
+SKILLS = ["home-display-control", "home-display-drawing", "home-automation", "home-music", "hermes-home-admin"]
 
 
 def say(kind: str, text: str) -> None:
