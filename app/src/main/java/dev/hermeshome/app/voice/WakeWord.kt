@@ -19,6 +19,7 @@ class WakeWord(models: File, word: String = "hey_hermes") {
     private val melFrames = ArrayDeque<FloatArray>()
     private val embeddings = ArrayDeque<FloatArray>()
     private val tail = FloatArray(MEL_CONTEXT)
+    private val history = ArrayDeque<FloatArray>()
 
     init {
         mel.resizeInput(0, intArrayOf(1, FRAME + MEL_CONTEXT))
@@ -44,12 +45,23 @@ class WakeWord(models: File, word: String = "hey_hermes") {
         val e = floats(MEL_WINDOW * MEL_BINS)
         melFrames.forEach { row -> row.forEach { e.putFloat(it) } }
         embeddings.addLast(run(emb, e))
+        history.addLast(embeddings.last()); while (history.size > 48) history.removeFirst() // 3.8 s
         while (embeddings.size > window) embeddings.removeFirst()
         if (embeddings.size < window) return 0f
 
         val c = floats(window * EMB)
         embeddings.forEach { row -> row.forEach { c.putFloat(it) } }
         return run(cls, c)[0]
+    }
+
+    /** Features of the newest 80 ms. */
+    fun last(): FloatArray = embeddings.last()
+    fun recent(): List<FloatArray> = history.toList()
+
+    /** Forgets everything heard. */
+    fun reset() {
+        melFrames.clear(); repeat(MEL_WINDOW) { melFrames.add(FloatArray(MEL_BINS) { 1f }) }
+        embeddings.clear(); history.clear(); tail.fill(0f)
     }
 
     fun close() { mel.close(); emb.close(); cls.close() }

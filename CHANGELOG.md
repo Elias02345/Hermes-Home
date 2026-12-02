@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 – 2026-12-02
+
+- **Wake words learn on the display:** a small network on the sound features, trained on the phone in one to two minutes from synthetic voices, guided recordings (30 in six situations, each also in computed rooms and noises) and from daily use: calls that led to a command count, calls that led to nothing and rejected television count against. It proposes, a pause before the word and the text recognizer decide. It also learns how the recognizer spells the word for the people here
+- **Voices learn more:** up to 60 samples per person from more and overlapping pieces and the same voice from across the room, "learn more" adds instead of replacing, and very certain recognitions in daily use add what is new (at most twelve a day). Each person gets a threshold that fits their voice
+- Learning runs when nobody uses the display, at low priority, never when the battery is hot. Only sound features are kept, encrypted on the phone; recordings are thrown away at once. Both can be switched off
+- The web UI shows which wake words a display has learned
+- Recognition: quieter voices and television further away count less when deciding where a sentence ends; follow-ups are only taken from someone about as loud as the speaker before
+
 ## 0.5.0 – 2026-12-01
 
 - **Home Assistant:** every display is a device with speaker (media player, announcements above the music), sensors, switches, buttons and actions; integration for HACS, access with a token of its own from the web UI

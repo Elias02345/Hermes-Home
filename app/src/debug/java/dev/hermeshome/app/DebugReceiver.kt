@@ -31,6 +31,8 @@ class DebugReceiver : BroadcastReceiver() {
         if (i.hasExtra("black")) { Prefs.blackAfterMin = i.getIntExtra("black", 30) }
         if (i.hasExtra("follow")) { Prefs.followUpSec = i.getIntExtra("follow", 8) }
         i.getStringExtra("text")?.let { vs?.assistant?.handle(it, if (i.getBooleanExtra("sure", true)) Speaker("test", "Anna", "sure", 1f, 0xFFFF7AA8) else Speaker.GUEST) }
+        i.getStringExtra("train")?.let { w -> vs?.train(w) }
+        i.getStringExtra("rec")?.let { f -> thread { vs?.engine?.let { e -> val x = read(File(app.getExternalFilesDir(null), f)); dev.hermeshome.app.core.Hub.note("rec " + e.trainer.record(i.getStringExtra("word") ?: "computer", x, e.hear(x))) } } }
         i.getStringExtra("wav")?.let { f -> thread { vs?.engine?.inject(read(File(app.getExternalFilesDir(null), f))) } }
         i.getStringExtra("say")?.let { text ->
             thread {

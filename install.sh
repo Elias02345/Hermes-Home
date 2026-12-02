@@ -4,10 +4,10 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/Elias02345/Hermes-Home/main/install.sh | sudo bash
 #
-# Options (after "bash -s --"): --version v0.5.0  --bind ADDRESS  --no-gpu  --no-voice
+# Options (after "bash -s --"): --version v0.6.0  --bind ADDRESS  --no-gpu  --no-voice
 set -Eeuo pipefail
 
-RELEASE="v0.5.0" BIND="" WANT_GPU=1 VOICE=on
+RELEASE="v0.6.0" BIND="" WANT_GPU=1 VOICE=on
 REPO="Elias02345/Hermes-Home" DIR="/root/hermes-home"
 BASE="${HERMES_HOME_SOURCE:-}" # another place for the files, for tests
 

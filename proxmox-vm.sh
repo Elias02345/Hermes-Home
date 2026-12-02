@@ -2,12 +2,12 @@
 # Creates a Hermes Home VM on a Proxmox VE host: Ubuntu 26.04, graphics card passed through, everything installed by
 # install.sh on the first boot. Changes nothing on the host itself; it only tells you what is missing.
 #   bash proxmox-vm.sh --ssh-key ~/.ssh/id_ed25519.pub [--gpu 01:00] [--vmid 120] [--storage local-lvm] [--bridge vmbr0]
-#                      [--cores 4] [--memory 6144] [--disk 40] [--ip 192.168.1.60/24,gw=192.168.1.1] [--version v0.5.0]
+#                      [--cores 4] [--memory 6144] [--disk 40] [--ip 192.168.1.60/24,gw=192.168.1.1] [--version v0.6.0]
 set -Eeuo pipefail
 [[ ${EUID} -eq 0 ]] || { echo "[FATAL] run as root on the Proxmox host" >&2; exit 1; }
 command -v qm >/dev/null && command -v pvesm >/dev/null || { echo "[FATAL] this is not a Proxmox VE host" >&2; exit 1; }
 
-VERSION="v0.5.0" VMID="" NAME="hermes-home" CORES=4 MEMORY=6144 DISK=40 STORAGE="local-lvm" BRIDGE="vmbr0" GPU="" KEY="" IP="dhcp" SNIPPETS="local"
+VERSION="v0.6.0" VMID="" NAME="hermes-home" CORES=4 MEMORY=6144 DISK=40 STORAGE="local-lvm" BRIDGE="vmbr0" GPU="" KEY="" IP="dhcp" SNIPPETS="local"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) VERSION="$2" ;; --vmid) VMID="$2" ;; --name) NAME="$2" ;; --cores) CORES="$2" ;; --memory) MEMORY="$2" ;; --disk) DISK="$2" ;;

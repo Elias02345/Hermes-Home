@@ -40,7 +40,11 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     private var thread: Thread? = null
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "stt-worker") }
 
+    val trainer = WakeTrainer(java.io.File(ctx.filesDir, "wake-train"), models)
     private var wake: WakeWord? = null
+    private val speech = ArrayDeque<Float>() // voice activity of the last frames
+    private var wokeBy = ""
+    private var wokeWith: List<FloatArray> = emptyList()
     private var gate: SpeechGate? = null
     @Volatile private var live: LiveStt? = null
     private var liveLang = ""
@@ -88,6 +92,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
                 return
             }
             ready = live != null
+            teach()
             Hub.note(if (ready) "Spracherkennung geladen" else "Sprachmodelle fehlen noch")
             if (!Prefs.guarded("big") { loadBig() }) Hub.note("Zweiter Durchgang übersprungen (Absturz beim Laden)")
         } catch (e: Throwable) {
@@ -229,9 +234,10 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
             request = null
             if (ready) { begin(k); return }
         }
-        if (cooldown > 0) { cooldown--; wake?.feed(short(x)); return }
+        val y = gain.apply(x)
+        if (cooldown > 0) { cooldown--; wake?.feed(short(y)); return }
         val w = wake ?: return
-        val score = w.feed(short(x))
+        val score = w.feed(short(y))
         if (score >= Prefs.wakeThreshold && ready && "hermes" in wakeNames()) {
             // Television and music fool the sound model now and then (seen on the S9+), so the words have the last say.
             if (score >= SURE || heardName()) { Hub.note("Wake-Word ${"%.2f".format(score)}"); begin(Kind.WAKE); return }
@@ -239,12 +245,17 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
             return
         }
 
+        val now = gate?.feed(y) ?: 0f
+        speech.addLast(now); while (speech.size > 48) speech.removeFirst()
+
+        // What this device learned about its wake words. The sound proposes, pause and text decide.
+        if (ready && !ownVoice && personal(w)) return
+
         // Second path: recognized text. Catches German pronunciation and custom phrases.
         val l = live
         if (ownVoice) { wakeSession?.release(); wakeSession = null }
         if (Prefs.textWake && !ownVoice && l != null) {
-            val y = gain.apply(x)
-            val p = gate?.feed(y) ?: 0f
+            val p = now
             if (p > 0.5f) wakeSilence = 0 else wakeSilence++
             if (p > 0.5f && wakeSession == null) {
                 wakeSession = l.session()
@@ -257,6 +268,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
                 val rest = Wake.after(text, wakeFresh)
                 if (rest != null) {
                     Hub.note("Wake-Word im Text: $text")
+                    wokeBy = Wake.which(text)
                     // Keep this session: the command may already have started. What was said before it is not for us.
                     wakeMid = Wake.strip(text).length > rest.length
                     if (wakeMid) while (wakeClip.size > 32) wakeClip.removeAt(0)
@@ -266,6 +278,106 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
                 } else if (wakeSilence > 8 || text.length > 160) { wakeFresh = wakeSilence > 8; s.release(); wakeSession = null }
             }
         }
+    }
+
+    /** Spellings learned in training, for the text path. */
+    fun teach() { Wake.learned = Wake.words().associateWith { n -> trainer.word(n).spellings.filter { it.value >= 2 }.keys.map { Wake.norm(it) }.toSet() } }
+
+    /** What the small recognizer writes for a recording. */
+    fun hear(sound: FloatArray): String {
+        val s = live?.session() ?: return ""
+        val g = Gain()
+        return try { var p = 0; while (p < sound.size) { s.feed(g.apply(sound.copyOfRange(p, minOf(sound.size, p + WakeWord.FRAME)))); p += WakeWord.FRAME }; s.finish() } finally { s.release() }
+    }
+
+    /** A rejected call: whoever repeats it at once meant it; otherwise talk and television teach what is none. */
+    private class Refused(val name: String, val e: List<FloatArray>, val at: Long, val clear: Boolean)
+    private var refused: Refused? = null
+
+    private fun settle(woke: String) {
+        val r = refused ?: return
+        val age = System.currentTimeMillis() - r.at
+        if (woke == r.name && age < 8000) { refused = null; worker.execute { runCatching { trainer.confirmed(r.name, r.e) } } }
+        else if (age > 10_000) { refused = null; if (r.clear) worker.execute { runCatching { trainer.wrong(r.name, r.e) } } }
+    }
+
+    private var loudest = 0f
+    private var lastLoud = 0f
+    private var above = ""
+    private var aboveFrames = 0
+    private var roomCount = 0
+
+    /** A name that was probably heard; looked at a moment later, when the recognizer has the whole word. */
+    private class Maybe(val name: String, val score: Float, val since: Int)
+    private var maybe: Maybe? = null
+
+    private fun personal(w: WakeWord): Boolean {
+        val e = w.recent()
+        if (e.size < WakeTrainer.FRAMES) return false
+        settle("")
+        if (++roomCount % 400 == 0) trainer.room(e) // every half minute
+        var x: FloatArray? = null
+        for (name in wakeNames()) {
+            val t = trainer.net(name) ?: continue
+            val v = x ?: FloatArray(WakeNet.SIZE).also { a -> for (f in 0 until WakeTrainer.FRAMES) System.arraycopy(e[e.size - WakeTrainer.FRAMES + f], 0, a, f * WakeTrainer.EMB, WakeTrainer.EMB) }.also { x = it }
+            val s = t.net!!.score(v)
+            if (s < t.threshold) { if (above == name) aboveFrames = 0; continue }
+            if (above != name) { above = name; aboveFrames = 0 }
+            aboveFrames++
+            val m = maybe
+            if (m == null && aboveFrames == 2) maybe = Maybe(name, s, 0)
+            else if (m != null && m.name == name && s > m.score) maybe = Maybe(name, s, m.since)
+        }
+        val m = maybe ?: return false
+        // The sound knows the word before it is over; the text needs its end.
+        if (m.since < 8) { maybe = Maybe(m.name, m.score, m.since + 1); return false }
+        maybe = null
+        val t = trainer.word(m.name)
+        val pause = calmBefore(m.since + 2)
+        val text = secondLook()
+        val said = text.split(' ').any { Wake.sounds(it, m.name.substringAfterLast(' ')) }
+        // A name in the middle of a sentence is talked about, not called: before it there has to be a pause, a full stop or a greeting.
+        val called = Wake.after(text, listOf(m.name), Prefs.wakeBare, pause) != null
+        // The text does not know every way to say a word; then something similar, or silence of the recognizer, is enough for a sure sound.
+        val own = pause && (m.score > 0.9f && Wake.resembles(text, m.name) || m.score > 0.97f && text.isBlank() && t.count('u') + t.count('a') * 4 >= 200)
+        val ok = called || (Prefs.wakeBare || ' ' in m.name) && (said && pause || own)
+        if (ok) {
+            Hub.note("Wake-Word gelernt: ${m.name} ${"%.2f".format(m.score)}")
+            wokeBy = m.name
+            // The command may already have started: keep the word and all that came after it.
+            val l = live ?: return false
+            val run = l.session()
+            wakeSession?.release(); wakeSession = null
+            wakeClip.clear()
+            ring.takeLast(m.since + 13).forEach { run.feed(gain.same(it)); wakeClip.add(it) }
+            wakeMid = true; wakeFresh = true
+            begin(Kind.WAKE, run)
+            spoke = said && !Wake.behind(text).isNullOrEmpty()
+            return true
+        }
+        Hub.note("Wake-Word ${m.name} ${"%.2f".format(m.score)} verworfen" + if (dev.hermeshome.app.BuildConfig.DEBUG) " (pause $pause, text: $text)" else "")
+        refused = Refused(m.name, e, System.currentTimeMillis(), text.split(' ').size >= 3 && !said)
+        // No pause for the text path: what follows may be the real call.
+        return false
+    }
+
+    /** Was it quiet just before the word, or clearly quieter than the word itself (television further away)? */
+    private fun calmBefore(since: Int): Boolean {
+        val n = ring.size
+        val level = FloatArray(n) { i -> var q = 0f; for (v in ring[i]) q += v * v; sqrt(q / WakeWord.FRAME) }
+        val end = n - since
+        if (end < 4) return true
+        var word = 0f
+        for (i in maxOf(0, end - 9) until end) word = maxOf(word, level[i])
+        val from = maxOf(0, end - 17); val to = maxOf(0, end - 6)
+        for (i in from..to - 3) if ((i until i + 3).all { level[it] < 0.3f * word }) return true
+        val p = speech.toList().dropLast(since + 6).takeLast(10)
+        return p.size < 3 || p.windowed(3).any { it.all { v -> v < 0.35f } }
+    }
+
+    private fun secondLook(): String {
+        val s = live?.session() ?: return ""
+        return try { ring.forEach { s.feed(gain.same(it)) }; s.finish() } finally { s.release() }
     }
 
     /** Reads the last three seconds again and looks for the name. */
@@ -288,13 +400,16 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         if (!fromText) wakeMid = false
         session = running ?: l.session()
         remote?.cancel(); remote = VoiceServer.stt(); remoteShown = ""
-        clip.clear(); spoke = false; silence = 0f; elapsed = 0f; partial = ""; earlySpeaker = null; earlyDone = false; cancelled = false
+        loudest = 0f; clip.clear(); spoke = false; silence = 0f; elapsed = 0f; partial = ""; earlySpeaker = null; earlyDone = false; cancelled = false
         // The wake word itself helps to recognize the voice; the command may start right after it.
         preroll = if (k == Kind.WAKE && !fromText) ring.takeLast(16).flatMap { it.asIterable() }.toFloatArray() else FloatArray(0)
         if (fromText) clip.addAll(wakeClip)
         else ring.toList().takeLast(if (k == Kind.FOLLOW) 4 else 3).forEach { clip.add(it); session!!.feed(gain.same(it)) }
         remote?.let { r -> clip.forEach { r.feed(it) } }
         mode = Mode.CAPTURE
+        if (k == Kind.WAKE) settle(wokeBy)
+        wokeWith = if (k == Kind.WAKE) wake?.recent().orEmpty() else emptyList()
+        if (k != Kind.WAKE) wokeBy = ""
         if (k != Kind.FOLLOW) cb.onWake(k.name.lowercase())
         Hub.voice { it.copy(phase = Phase.LISTENING, heard = "", heardFinal = false, reply = if (k == Kind.FOLLOW) it.reply else "", speaker = if (k == Kind.FOLLOW) it.speaker else null, step = "", info = "") }
     }
@@ -307,7 +422,12 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         var peak = 0f; for (v in x) peak = maxOf(peak, abs(v))
         Hub.level.value = minOf(1f, peak * 2.5f)
         val y = gain.apply(x)
-        val p = gate?.feed(y) ?: 0f
+        var q = 0f; for (v in x) q += v * v
+        val loud = sqrt(q / x.size)
+        loudest = maxOf(loudest * 0.995f, loud)
+        // Television and people further away are speech, too, but much quieter than whoever talks to us.
+        val near = if (kind == Kind.FOLLOW && !spoke) loud > 0.3f * lastLoud else loud > 0.16f * loudest
+        val p = (gate?.feed(y) ?: 0f).let { if (near) it else minOf(it, 0.3f) }
         val text = s.feed(y)
         val r = remote
         r?.feed(x)
@@ -332,12 +452,20 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         val idleLimit = if (kind == Kind.FOLLOW) Prefs.followUpSec.toFloat() else 5f
         val endLimit = Prefs.endSilenceMs / 1000f
         when {
-            cancelled -> { end(); cb.onNothing(true) }
+            cancelled -> { wokeWrong(); end(); cb.onNothing(true) }
             !spoke && kind != Kind.FOLLOW && silence > 1.6f && command(partial).length > 2 -> finish()
-            !spoke && elapsed > idleLimit -> { val f = kind == Kind.FOLLOW; end(); cb.onNothing(f) }
+            !spoke && elapsed > idleLimit -> { wokeWrong(); val f = kind == Kind.FOLLOW; end(); cb.onNothing(f) }
             spoke && silence > endLimit -> finish()
             elapsed > 25f -> finish()
         }
+    }
+
+    /** Daily use teaches: a command after the word was a real call, silence or a tap on stop was not. */
+    private fun wokeWrong() {
+        val name = wokeBy; val e = wokeWith
+        wokeBy = ""; wokeWith = emptyList()
+        if (name.isEmpty() || e.isEmpty() || kind != Kind.WAKE) return
+        worker.execute { runCatching { trainer.wrong(name, e) } }
     }
 
     private fun end() {
@@ -354,7 +482,10 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         val audio = clip.flatMap { it.asIterable() }.toFloatArray()
         val voice = preroll + audio
         val follow = kind == Kind.FOLLOW
+        lastLoud = if (follow) maxOf(lastLoud * 0.7f, minOf(loudest, lastLoud)) else loudest
         val server = remote; remote = null
+        val called = wokeBy; val calledWith = if (kind == Kind.WAKE) wokeWith else emptyList()
+        wokeBy = ""; wokeWith = emptyList()
         end()
         Hub.voice { it.copy(phase = Phase.THINKING) }
         worker.execute {
@@ -365,8 +496,18 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
             val sp = runCatching { identify(voice) }.getOrDefault(Speaker.GUEST)
             val clean = command(if (first != null) first else pick(text, liveText))
             Hub.note("Verstanden (${if (heard.isNullOrBlank()) "Gerät" else "Server"}, ${"%.2f".format((System.nanoTime() - t) / 1e9)} s, ${sp.name} ${"%.2f".format(sp.score)}): $clean")
-            if (clean.none { it.isLetterOrDigit() }) cb.onNothing(follow) else cb.onUtterance(clean, sp, follow)
+            if (clean.none { it.isLetterOrDigit() }) cb.onNothing(follow) else { if (real(clean) && called.isNotEmpty() && calledWith.isNotEmpty()) runCatching { trainer.confirmed(called, calledWith) }; cb.onUtterance(clean, sp, follow) }
+            if (sp.level == "sure" && !follow) runCatching { adaptVoice(sp, voice) }
         }
+    }
+
+    /** Two words and more are a command; "stop" alone may mean that nobody called. */
+    private fun real(text: String) = text.trim().split(' ').size >= 2
+
+    private fun adaptVoice(sp: Speaker, a: FloatArray) {
+        if (!Prefs.voiceLearn) return
+        val v = voicedOnly(a)
+        if (v.size >= RATE * 3 / 2) embed(v)?.let { people.adapt(sp.id ?: return, it, sp.score) }
     }
 
     /** The big model guesses the language; on one or two words it likes to hear English ("Hallo" became "Hello"). */

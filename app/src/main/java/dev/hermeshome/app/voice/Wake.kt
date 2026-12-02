@@ -25,7 +25,7 @@ object Wake {
     private val greetings = setOf("hey", "hay", "hei", "hai", "hej", "hi", "he", "ey", "ei", "eh", "hallo", "hello", "hola", "salut", "ok", "okay", "okey")
     private val fillers = setOf("ah", "aeh", "aehm", "ehm", "uh", "um", "hm", "so", "na", "also", "und", "and", "oh")
 
-    private fun norm(s: String) = s.lowercase().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss").replace(Regex("[^a-z0-9]"), "")
+    fun norm(s: String) = s.lowercase().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss").replace(Regex("[^a-z0-9]"), "")
 
     fun words(): List<String> = Prefs.wakeWords.split(',')
         .map { it.trim().lowercase() }.filter { it.length >= 3 }.distinct().ifEmpty { listOf("hermes") }
@@ -43,18 +43,30 @@ object Wake {
         val i = raw.indexOfLast { w -> words().any { like(norm(w), it.substringAfterLast(' ')) } }
         return if (i < 0) null else raw.drop(i + 1).joinToString(" ").trim(' ', ',', '.', '!', '?', ':')
     }
+    /** The configured word that occurs in a text. */
+    fun which(text: String): String = words().firstOrNull { n -> text.split(Regex("\\s+")).any { like(norm(it), n.substringAfterLast(' ')) } || after(text, listOf(n), Prefs.wakeBare) != null }.orEmpty()
     fun strip(text: String): String = strip(text, words(), Prefs.wakeBare)
     /** The assistant's own answer contains a wake word and must not wake it. */
     fun mentions(text: String): Boolean = text.split(Regex("\\s+")).any { w -> words().any { n -> like(norm(w), n.substringAfterLast(' ')) } }
+
+    /** Something in the text is at least half the word, also when the recognizer tore it apart. */
+    fun resembles(text: String, name: String): Boolean {
+        val n = norm(name.substringAfterLast(' '))
+        val w = text.split(' ').map { norm(it) }.filter { it.isNotEmpty() }
+        return (w + w.zipWithNext { a, b -> a + b }).any { it.length >= 3 && TextTools.distance(it, n) <= n.length / 2 && kotlin.math.abs(it.length - n.length) <= n.length / 2 }
+    }
 
     fun sounds(word: String, name: String): Boolean {
         val w = norm(word); val n = norm(name)
         return like(w, name) || w.length > n.length && (w.endsWith(n) || w.startsWith(n)) || w.length >= n.length - 1 && TextTools.distance(w, n) <= 2 && w.firstOrNull() in setOf(n.first(), 'e', 'a')
     }
 
+    /** Learned on this device: how the recognizer writes a word when the people here say it. */
+    @Volatile var learned: Map<String, Set<String>> = emptyMap()
+
     private fun like(word: String, name: String): Boolean {
         val n = norm(name)
-        if (word == n || spellings[name]?.any { norm(it) == word } == true) return true
+        if (word == n || learned[name]?.contains(word) == true || spellings[name]?.any { norm(it) == word } == true) return true
         val off = when { n.length >= 8 -> 2; n.length >= 5 -> 1; else -> 0 }
         return off > 0 && word.length >= n.length - 1 && word.first() == n.first() && TextTools.distance(word, n) <= off
     }

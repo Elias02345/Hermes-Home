@@ -36,6 +36,7 @@ import dev.hermeshome.app.net.VoiceServer
 import android.net.ConnectivityManager
 import dev.hermeshome.app.voice.People
 import dev.hermeshome.app.voice.RATE
+import dev.hermeshome.app.voice.Rooms
 import dev.hermeshome.app.voice.Speech
 import dev.hermeshome.app.voice.VoiceEngine
 import dev.hermeshome.app.voice.VoiceService
@@ -209,6 +210,7 @@ private const val READ = "Hallo Hermes, ich heiße wie ich heiße und das ist me
 @Composable
 fun PeopleBlock() {
     val app = ctxApp
+    val p = prefs()
     val people by app.people.list.collectAsState()
     var name by remember { mutableStateOf("") }
     var left by remember { mutableIntStateOf(0) }
@@ -225,36 +227,119 @@ fun PeopleBlock() {
         T(tr(READ), 19.sp, C.text)
         Row(verticalAlignment = Alignment.CenterVertically) { Orb(true, false, level, 54.dp); Spacer(Modifier.width(14.dp)); T(tr("Noch {0} s. Lies vor und geh dabei langsam durch den Raum.", left), 15.sp, C.dim) }
     } else {
-        T("Die Stimme bleibt verschlüsselt auf diesem Gerät. Aufnahmen werden nicht gespeichert.", 14.sp, C.dim)
-        Field(name, { name = it }, "Name")
-        Pill("Stimme einlernen (45 s)", {
+        fun learn(who: String) {
             val engine = VoiceService.instance?.engine
-            if (engine == null || !engine.canEmbed()) { msg = "Zuerst Mikrofon erlauben und Modelle laden."; return@Pill }
-            val who = name.trim(); msg = ""; left = 45
+            if (engine == null || !engine.canEmbed()) { msg = "Zuerst Mikrofon erlauben und Modelle laden."; return }
+            msg = ""; left = 45
             scope.launch {
                 val buf = ArrayList<FloatArray>()
                 engine.record { f -> synchronized(buf) { buf.add(f) }; var m = 0f; for (v in f) m = maxOf(m, kotlin.math.abs(v)); Hub.level.value = minOf(1f, m * 2.5f) }
                 try { while (left > 0) { delay(1000); left--; Hub.poke() } } finally { engine.stopRecord(); Hub.level.value = 0f }
+                msg = "Wird gelernt …"
                 msg = withContext(Dispatchers.Default) {
                     val all = synchronized(buf) { buf.flatMap { it.asIterable() }.toFloatArray() }
                     val voiced = VoiceEngine.voicedOnly(all)
-                    val parts = (0..voiced.size - RATE * 2 step RATE * 2).map { voiced.copyOfRange(it, it + RATE * 2) }
-                    if (parts.size < 6) tr("Zu wenig Sprache gehört ({0} s). Bitte näher und lauter wiederholen.", voiced.size / RATE)
+                    // Two seconds each, half overlapping: more and more different samples from the same reading.
+                    val parts = (0..voiced.size - RATE * 2 step RATE).map { voiced.copyOfRange(it, it + RATE * 2) }
+                    if (parts.size < 10) tr("Zu wenig Sprache gehört ({0} s). Bitte näher und lauter wiederholen.", voiced.size / RATE)
                     else {
                         val prints = parts.mapNotNull { engine.embed(it) }
-                        if (prints.size < 6) return@withContext "Die Stimmerkennung hat nicht geantwortet. Bitte wiederholen."
+                        if (prints.size < 10) return@withContext "Die Stimmerkennung hat nicht geantwortet. Bitte wiederholen."
                         // Drop pieces that do not sound like the rest (noise, other people).
                         val mean = FloatArray(prints[0].size) { i -> prints.sumOf { it[i].toDouble() }.toFloat() / prints.size }
-                        val good = prints.sortedByDescending { People.cosine(it, mean) }.take(maxOf(6, prints.size * 4 / 5))
-                        app.people.enroll(who, good)
-                        tr("{0} ist eingelernt ({1} Abschnitte).", who, good.size)
+                        val good = prints.sortedByDescending { People.cosine(it, mean) }.take(maxOf(8, prints.size * 4 / 5))
+                        // The same voice from across the room.
+                        val rnd = java.util.Random()
+                        val far = parts.filterIndexed { i, _ -> i % 3 == 0 }.mapNotNull { engine.embed(Rooms.vary(it, 0, it.size, 4 + rnd.nextInt(8), rnd)) }.filter { People.cosine(it, mean) > 0.4f }
+                        app.people.enroll(who, good + far)
+                        val n = app.people.list.value.firstOrNull { it.name.equals(who, true) }?.all?.size ?: 0
+                        tr("{0} ist eingelernt ({1} Proben). Mehr Durchgänge machen es sicherer.", who, n)
                     }
                 }
                 name = ""
             }
-        }, primary = true, enabled = name.isNotBlank())
+        }
+        people.forEach { x ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                T(tr("{0}: {1} Proben, {2} aus dem Alltag", x.name, x.prints.size, x.auto.size), 14.sp, C.dim, modifier = Modifier.weight(1f))
+                Pill("Weiter lernen", { learn(x.name) })
+            }
+        }
+        RowSwitch("Stimmen passen sich an", p.voiceLearn, "Sehr sichere Erkennungen im Alltag verbessern das Profil. Alles bleibt hier.") { p.voiceLearn = it }
+        T("Die Stimme bleibt verschlüsselt auf diesem Gerät. Aufnahmen werden nicht gespeichert.", 14.sp, C.dim)
+        Field(name, { name = it }, "Name")
+        Pill("Stimme einlernen (45 s)", { learn(name.trim()) }, primary = true, enabled = name.isNotBlank())
     }
     if (msg.isNotEmpty()) T(msg, 14.sp, C.dim)
+}
+
+private val HOW = listOf("Sprich normal, etwa einen Meter entfernt.", "Sprich leise.", "Geh einen Schritt zurück und sprich normal.", "Sprich schnell, so wie im Alltag.", "Dreh den Kopf weg oder geh ans andere Ende des Raums.", "Sprich laut und deutlich.")
+
+@Composable
+fun WakeTrainBlock() {
+    val p = prefs()
+    val engine = VoiceService.instance?.engine
+    val scope = rememberCoroutineScope()
+    val level by Hub.level.collectAsState()
+    var word by remember { mutableStateOf("") }
+    var n by remember { mutableIntStateOf(0) }
+    var listen by remember { mutableStateOf(false) }
+    var missed by remember { mutableIntStateOf(0) }
+    if (engine == null) { T("Zuerst Mikrofon erlauben und Modelle laden.", 14.sp, C.dim); return }
+    val trainer = engine.trainer
+    val st by trainer.state.collectAsState()
+    val ver by trainer.version.collectAsState()
+    T("Je mehr Proben, desto sicherer. Das Gerät lernt auch im Alltag und mit künstlichen Stimmen dazu. Gespeichert werden nur Klangmerkmale, verschlüsselt, nie Aufnahmen.", 14.sp, C.dim)
+    if (word.isNotEmpty()) {
+        val rounds = HOW.size * 5
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Orb(listen, false, level, 64.dp); Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                T(if (listen) word.split(' ').joinToString(" ") { it.replaceFirstChar(Char::uppercase) } else "…", 30.sp, C.text, FontWeight.SemiBold)
+                T(HOW[(n / 5).coerceAtMost(HOW.lastIndex)], 15.sp, C.dim)
+                T(tr("{0} von {1}", n, rounds) + if (missed > 0) "  ·  " + tr("{0} nicht gehört", missed) else "", 13.sp, C.faint)
+            }
+            Pill("Beenden", { word = "" })
+        }
+    } else (p.wakeWords.split(',').map { it.trim() }.filter { it.isNotEmpty() }).forEach { w ->
+        val x = remember(ver, w) { trainer.word(w) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                T(w.replaceFirstChar(Char::uppercase), 17.sp, C.text, FontWeight.SemiBold)
+                T(if (st.word == w) tr(st.step) + "  ${(st.progress * 100).toInt()} %"
+                  else if (x.samples.isEmpty()) tr("noch nicht trainiert")
+                  else tr("{0} Proben von dir, {1} aus dem Alltag, {2} künstlich", x.count('u') / 40, x.count('a') / 3, x.count('t') / 20) + if (x.net != null) "  ·  " + tr("{0} % erkannt", (x.recall * 100).toInt()) else "", 13.sp, if (st.word == w) C.blue else C.dim)
+            }
+            if (st.word != w) {
+                Pill("Aufnehmen", {
+                    word = w; n = 0; missed = 0
+                    scope.launch {
+                        val buf = ArrayList<FloatArray>()
+                        var take = false
+                        engine.record { f -> if (take) synchronized(buf) { buf.add(f) }; var m = 0f; for (v in f) m = maxOf(m, kotlin.math.abs(v)); Hub.level.value = minOf(1f, m * 2.5f) }
+                        val work = kotlinx.coroutines.channels.Channel<FloatArray>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+                        val worker = launch(Dispatchers.Default) { for (s in work) if (!trainer.record(w, s, engine.hear(s))) missed++ }
+                        try {
+                            while (n < HOW.size * 5 && word == w) {
+                                if (n % 5 == 0) delay(1800) // time to read what to do
+                                delay(450); listen = true; Hub.poke()
+                                synchronized(buf) { buf.clear() }; take = true
+                                delay(1900); take = false; listen = false
+                                work.send(synchronized(buf) { buf.flatMap { it.asIterable() }.toFloatArray() })
+                                n++
+                            }
+                        } finally { engine.stopRecord(); Hub.level.value = 0f; listen = false; work.close() }
+                        val stopped = word != w
+                        word = ""
+                        worker.join()
+                        if (!stopped || n >= 5) VoiceService.instance?.train(w)
+                    }
+                }, primary = x.count('u') < 400)
+                if (x.samples.isNotEmpty()) { Spacer(Modifier.width(8.dp)); Pill("Lernen", { VoiceService.instance?.train(w) }); Spacer(Modifier.width(8.dp)); IconButton("x", { trainer.forget(w) }, 38.dp, C.dim) }
+            }
+        }
+    }
+    RowSwitch("Lernt im Alltag weiter", p.wakeLearn, "Echte Rufe und Fehlalarme verbessern die Erkennung, nachts und am Ladegerät.") { p.wakeLearn = it }
 }
 
 @Composable
@@ -356,6 +441,7 @@ fun Settings(link: Pair<String, String>?, onLinkUsed: () -> Unit, onBack: () -> 
                 RowSlider("Wake-Word-Schwelle", p.wakeThreshold, 0.2f, 0.9f, { "%.2f".format(it) }) { p.wakeThreshold = it }
                 RowSwitch("Wake-Word auch im Text erkennen", p.textWake, "Für alle Wörter außer „Hey Hermes“ nötig") { p.textWake = it }
                 WakeBlock()
+                WakeTrainBlock()
                 RowSlider("Nachfragen ohne Wake-Word", p.followUpSec.toFloat(), 0f, 15f, { if (it < 1) "aus" else "${it.toInt()} s" }) { p.followUpSec = it.toInt() }
                 RowSlider("Pause bis zum Satzende", p.endSilenceMs.toFloat(), 400f, 1600f, { "%.1f s".format(it / 1000) }) { p.endSilenceMs = it.toInt() }
                 RowChoice("Mikrofonquelle", listOf("Erkennung", "Gespräch", "Roh"), when (p.micSource) { 7 -> 1; 1 -> 2; else -> 0 }) { p.micSource = listOf(6, 7, 1)[it]; VoiceService.instance?.engine?.applyAudioSettings() }

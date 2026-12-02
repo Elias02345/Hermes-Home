@@ -1,4 +1,4 @@
-# Status of 0.5.0
+# Status of 0.6.0
 
 ## Tested
 
@@ -10,6 +10,7 @@
 - **Drawings to touch** on the S9+: slider, switch, buttons and live values against a simulated Home Assistant; limits, foreign controls, sandbox and gentle hints
 - **Amazon Music** 26.42 on the S9+ with a signed-in account: song (3 s), album in order, artist, playlist
 - **Operating apps** on the S9+: steps in one call, scrolling, failing step
+- **Wake words learned on the device** (emulator with injected sound, 10 synthetic voices, 5 rooms, 30 sentences of other speech with the word in the middle): after learning from synthetic voices "Computer" was heard 50 of 50 times with 0 of 30 false alarms; on the S9+ the learning took 82 to 99 s, an evening with television in the room gave no false wake. Measured on the PC first: the learned network finds the word in 100 % of distant, quiet and running speech where the text alone found 30 % and 10 %
 - **App updates:** foreign signature, older version, wrong file refused; the offer, download and checks work. Without root Android asks once
 - **GPU image:** all CUDA libraries resolve, both GPU models load in exactly this runtime and give the right result (computed on the CPU); a card that does not work falls back with the reason
 - **install.sh** in real virtual machines with Ubuntu Server 26.04 and 24.04 (GitHub Actions, every change): one line through a pipe, simulated GTX 1050 Ti, signed driver 580 for the running kernel, container toolkit, restart, fallback to the CPU, second run, doctor; **proxmox-vm.sh** against simulated Proxmox commands

@@ -3,7 +3,7 @@
 Turns old Android phones into voice assistants and smart displays for [Hermes Agent](https://github.com/NousResearch/hermes-agent) and Home Assistant. Everything runs in your house: the phones listen, know who is speaking and play; a small server in between does what weak phones cannot, on the CPU or an old graphics card such as a GTX 1050 Ti.
 
 - **One conversation everywhere:** what you say to a display continues your Telegram (or other) chat with Hermes, and the other way round
-- **Wake words:** Hermes, Jarvis, Computer, Echo, Nova and more, your own words, with or without "hey"
+- **Wake words:** Hermes, Jarvis, Computer, Echo, Nova and more, your own words, with or without "hey"; each display learns them and the voices of the house further, on the device
 - **Hermes by voice:** "switch the model to codex", "new conversation"; the agent does it, nobody types commands
 - **Draws what you ask for:** temperatures of the flat, a comparison, a plan, with sliders and buttons to go on by touch; hints and small pleasures when somebody is there
 - **Home Assistant:** every display is a speaker with sensors, switches and actions ([docs/HOME-ASSISTANT.md](docs/HOME-ASSISTANT.md))
@@ -83,6 +83,6 @@ Without `keystore.properties` the APK is signed with the debug key. Pushes build
 
 ## Built with
 
-sherpa-onnx, LiteRT, OkHttp, Backdrop by Kyant, openWakeWord feature models, aiohttp, segno (Apache-2.0, MIT or BSD), Silero VAD (MIT), the "Hey Hermes" wake word model from Hermes Agent (MIT). Downloaded at run time, not part of this repository: Kroko German (CC-BY-SA), Supertonic 3 (OpenRAIL), Parakeet v3 (CC-BY-4.0), 3D-Speaker CAM++.
+sherpa-onnx, LiteRT, OkHttp, Backdrop by Kyant, openWakeWord feature models, aiohttp, segno (Apache-2.0, MIT or BSD), Silero VAD (MIT), the "Hey Hermes" wake word model from Hermes Agent (MIT). The features of speech that teach the wake words what is not meant come from FLEURS (Google, CC-BY-4.0). Downloaded at run time, not part of this repository: Kroko German (CC-BY-SA), Supertonic 3 (OpenRAIL), Parakeet v3 (CC-BY-4.0), 3D-Speaker CAM++.
 
 Not affiliated with Nous Research or Home Assistant.

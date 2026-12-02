@@ -20,7 +20,7 @@ from .store import CODE_TTL
 from .tunnel import TunnelSocket
 
 logger = logging.getLogger(__name__)
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 PEOPLE_ONLY = ("settings_", "app_update")
 # No screen contents, no notifications, no operating of apps: the web UI manages devices, it does not watch people.
 ACTIONS = frozenset({"status", "announce", "volume_set", "brightness_set", "screen_off", "screen_clear", "home", "media_play", "media_pause", "media_next",

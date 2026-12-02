@@ -149,11 +149,11 @@ object VoiceServer {
     }
 
     /** Samples and sample rate; null falls back to the voice on this device. */
-    fun tts(text: String, voice: Int, speed: Float, steps: Int): Pair<FloatArray, Int>? {
+    fun tts(text: String, voice: Int, speed: Float, steps: Int, lang: String = dev.hermeshome.app.core.Lang.code): Pair<FloatArray, Int>? {
         if (!online()) return null
         val id = ids.getAndIncrement(); val c = Call()
         open[id] = c
-        if (!send(JSONObject().put("type", "tts").put("id", id).put("text", text).put("voice", voice).put("speed", speed.toDouble()).put("steps", steps).put("lang", dev.hermeshome.app.core.Lang.code))) { open.remove(id); return null }
+        if (!send(JSONObject().put("type", "tts").put("id", id).put("text", text).put("voice", voice).put("speed", speed.toDouble()).put("steps", steps).put("lang", lang))) { open.remove(id); return null }
         val r = await(id, c, 20_000) ?: return null
         val b = c.pcm.toByteArray()
         val out = FloatArray(b.size / 2) { ((b[2 * it + 1].toInt() shl 8) or (b[2 * it].toInt() and 0xFF)) / 32768f }

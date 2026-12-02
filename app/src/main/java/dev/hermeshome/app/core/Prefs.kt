@@ -77,6 +77,8 @@ object Prefs {
     var hints by b(true) // the agent may show hints and small pleasures by itself
     var wakeWords by s("hermes")
     var wakeBare by b(true) // the name alone is enough at the start of a sentence
+    var wakeLearn by b(true) // learns from daily use
+    var voiceLearn by b(true)
     var bigStt by b(true)
     var voiceServer by b(true)
     // Who does what: auto, device or server

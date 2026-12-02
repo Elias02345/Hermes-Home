@@ -65,6 +65,8 @@ class VoiceService : Service() {
         Hub.scope.launch { VoiceServer.state.collectLatest { delay(3000); HermesClient.hello() } }
         Hub.scope.launch { app.people.list.collectLatest { delay(2000); HermesClient.hello() } }
         Root.keepControl(this)
+        // Learning happens when nobody needs the device.
+        Hub.scope.launch { delay(120_000); while (true) { runCatching { if (restful()) learnOne() }; delay(300_000) } }
         Timers.start(this)
         DisplayControl.start(this)
         Charger.start(this)
@@ -104,6 +106,39 @@ class VoiceService : Service() {
         wakeLock?.release()
         Hub.voice { it.copy(phase = Phase.OFF) }
         super.onDestroy()
+    }
+
+    private fun restful(): Boolean {
+        val b = dev.hermeshome.app.device.Charger.read(this)
+        return System.currentTimeMillis() - Hub.lastActivity > 300_000 && Hub.voice.value.phase == Phase.IDLE && Hub.drawing.value == null && b.temp < 38f && (b.plugged || b.level > 50)
+    }
+
+    private fun learnOne() {
+        val e = engine ?: return
+        if (!Prefs.wakeLearn || !e.ready) return
+        val due = Wake.words().map { e.trainer.word(it) }.firstOrNull { it.net == null && it.samples.isNotEmpty() || it.fresh >= 120 } ?: Wake.words().map { e.trainer.word(it) }.firstOrNull { it.net == null && (speech.synth != null || VoiceServer.online()) } ?: return
+        train(due.name) { !restful() }
+    }
+
+    private val learning = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Off the main thread, with low priority: the microphone always comes first. */
+    fun train(name: String, stop: () -> Boolean = { false }, done: (Boolean) -> Unit = {}) {
+        if (!learning.compareAndSet(false, true)) return done(false)
+        kotlin.concurrent.thread(name = "learn", priority = Thread.MIN_PRIORITY) {
+            android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            try { val ok = engine?.trainer?.train(name, ::voice, stop) ?: false; engine?.teach(); done(ok) } finally { learning.set(false) }
+        }
+    }
+
+    /** A synthetic speaker for training, from the server or from this device. */
+    private fun voice(text: String, v: Int, speed: Float, lang: String): FloatArray? {
+        val far = if (VoiceServer.online()) VoiceServer.tts(text, v, speed, 6, lang) else null
+        val (x, rate) = far ?: (speech.synth ?: return null).let { it.run(text, v, 4, speed, lang) to it.rate }
+        if (x.isEmpty()) return null
+        val n = (x.size.toLong() * RATE / rate).toInt()
+        val step = rate.toDouble() / RATE
+        return FloatArray(n) { i -> val a = i * step; val k = a.toInt(); val f = (a - k).toFloat(); x[minOf(k, x.size - 1)] * (1 - f) + x[minOf(k + 1, x.size - 1)] * f }
     }
 
     companion object {
