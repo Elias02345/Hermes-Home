@@ -146,20 +146,29 @@ server() {
   if (( ! fresh )); then
     # What cannot be loaded again; the models can.
     install -d -m 700 backup
+    # A database must not change while it is copied.
+    docker compose stop -t 20 >/dev/null 2>&1 || true
     tar --exclude=data/models --exclude=data/apk -czf "backup/$(date +%Y%m%d-%H%M%S).tgz" .env data 2>/dev/null || warn "backup incomplete"
     find backup -name '*.tgz' -printf '%T@ %p\n' | sort -rn | tail -n +6 | cut -d' ' -f2- | xargs -r rm -f
   fi
   if [[ -z "$BIND" && $fresh -eq 1 ]]; then BIND="$(ip -4 route get 192.0.2.1 2>/dev/null | grep -oE 'src [0-9.]+' | cut -d' ' -f2 || true)"; fi
   [[ -n "$BIND" ]] && put BIND_ADDR "$BIND"
   (( fresh )) && put VOICE "$VOICE"
-  [[ "$(value VOICE_SECRET)" =~ ^.{32,}$ ]] || put VOICE_SECRET "$(head -c 60 /dev/urandom | base64 -w0 | tr -d '/+=')"
+  # A secret the container made itself is already known to Hermes; keep it.
+  if [[ ! "$(value VOICE_SECRET)" =~ ^.{32,}$ ]]; then
+    if [[ -s data/secrets/voice.key ]]; then put VOICE_SECRET "$(tr -d '\n' <data/secrets/voice.key)"; else put VOICE_SECRET "$(head -c 60 /dev/urandom | base64 -w0 | tr -d '/+=')"; fi
+  fi
   if (( GPU )); then
-    put TAG "$RELEASE-cuda"; put COMPOSE_FILE docker-compose.yml:docker-compose.gpu.yml; put MEM_LIMIT 6g
+    put TAG "$RELEASE-cuda"; put MEM_LIMIT 6g
   else
     put TAG "$RELEASE"
-    # A card that was there once and is not used any more.
-    [[ -n "$(value COMPOSE_FILE)" ]] && put COMPOSE_FILE docker-compose.yml
   fi
+  # Other entries (host network for tunnels) stay; only the graphics card file comes and goes.
+  local files
+  files="$(value COMPOSE_FILE | tr ':' '\n' | grep -v -e '^docker-compose.gpu.yml$' -e '^$' | paste -sd: -)"
+  [[ -n "$files" ]] || files=docker-compose.yml
+  (( GPU )) && files="$files:docker-compose.gpu.yml"
+  if [[ "$files" == docker-compose.yml ]] && [[ -z "$(value COMPOSE_FILE)" ]]; then :; else put COMPOSE_FILE "$files"; fi
   cat >/etc/systemd/system/hermes-home.service <<EOF
 [Unit]
 Description=Hermes Home server

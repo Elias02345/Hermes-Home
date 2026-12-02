@@ -61,7 +61,7 @@ class Test(unittest.IsolatedAsyncioTestCase):
     def test_refused(self):
         for c in ({"ha": "lock.unlock", "entity": "lock.x"}, {"ha": "script.turn_on", "entity": "script.x"}, {"ha": "alarm_control_panel.disarm", "entity": "alarm_control_panel.x"},
                   {"ha": "homeassistant.restart", "entity": "homeassistant.x"}, {"ha": "light.turn_on", "entity": "lock.x"}, {"ha": "light.turn_on", "entity": "all"},
-                  {"ha": "light.turn_on/../../x", "entity": "light.x"}, {"device": "reboot"}, {"device": "settings_set"}, {"device": "ui_tap"}, {}, "x"):
+                  {"ha": "light.turn_on/../../x", "entity": "light.x"}, {"ha": "cover.open_cover", "entity": "cover.blind", "field": "area_id"}, {"ha": "light.turn_on", "entity": "light.x", "field": "entity_id"}, {"device": "reboot"}, {"device": "settings_set"}, {"device": "ui_tap"}, {}, "x"):
             with self.assertRaises(ValueError, msg=str(c)):
                 self.declare(a=c)
         with self.assertRaises(ValueError):
@@ -98,6 +98,13 @@ class Test(unittest.IsolatedAsyncioTestCase):
         self.assertIn("error", await self.c.set(dev, "g", True))
         self.assertFalse([h for h in self.http if h[0] == "POST"])
         self.assertEqual(await self.c.set(dev, "b", True), {"ok": True})
+        # Without an answer from Home Assistant a cover counts as a door.
+        async def broken(method, path, body=None):
+            self.http.append((method, path, body))
+            return {"error": "timeout"}
+        self.c._ha = broken
+        self.assertIn("error", await self.c.set(dev, "b", True))
+        self.assertFalse([h for h in self.http if h[0] == "POST" and "blind" in str(h)][1:])
 
     async def test_watch(self):
         self.c.declare("d", {"watch": {"t": "climate.x#t", "s": "climate.x"}})

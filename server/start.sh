@@ -13,6 +13,6 @@ if [[ "$wants" == *gpu* ]]; then
   else
     echo "the graphics card does not work (nvidia-smi), using the CPU" >&2
   fi
-  COMPOSE_FILE=docker-compose.yml exec docker compose up -d --remove-orphans
+  COMPOSE_FILE="$(tr ':' '\n' <<<"$wants" | grep -v '^docker-compose.gpu.yml$' | paste -sd: -)" exec docker compose up -d --remove-orphans
 fi
 exec docker compose up -d --remove-orphans

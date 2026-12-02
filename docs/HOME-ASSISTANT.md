@@ -23,6 +23,10 @@ Displays that are paired later appear by themselves. Media from Home Assistant i
 
 The token opens only what is listed above: no settings, no updates, no pairing, no contents of the screen, no notifications. *New token* ends the old one; Home Assistant then asks for it.
 
+## Sliders in drawings
+
+Drawings of the agent can carry sliders, switches and buttons that control Home Assistant directly (skill `home-display-drawing`). For that Hermes itself needs access: `HASS_URL` (for example `http://192.168.1.10:8123`) and `HASS_TOKEN` (a long-lived token of a Home Assistant user) in the `.env` of the Hermes profile, then restart the gateway. Doors, locks, gates, alarm systems, scripts and automations are never controlled by a drawing.
+
 ## Examples
 
 ```yaml

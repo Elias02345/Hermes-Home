@@ -27,7 +27,11 @@ class People(ctx: Context) {
             fun list(k: String) = o.optJSONArray(k)?.let { p -> (0 until p.length()).map { i -> p.getJSONArray(i).let { v -> FloatArray(v.length()) { v.getDouble(it).toFloat() } } } } ?: emptyList()
             Person(idOf(o.getString("name")), o.getString("name"), o.getLong("color"), list("prints"), list("auto"))
         }
-    }.getOrDefault(emptyList())
+    }.getOrElse {
+        // Never overwrite voices that could not be read; maybe the key store answers again later.
+        if (file.exists()) { file.renameTo(File(file.path + ".unreadable-" + System.currentTimeMillis())); dev.hermeshome.app.core.Hub.note("Stimmen nicht lesbar, beiseitegelegt: $it") }
+        emptyList()
+    }
 
     private fun json(l: List<FloatArray>) = JSONArray(l.map { f -> JSONArray(f.map { Math.round(it * 1e5) / 1e5 }) })
 

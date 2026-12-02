@@ -244,7 +244,9 @@ class Actions(private val ctx: Context) {
     private suspend fun announceUrl(url: String): JSONObject = withContext(Dispatchers.IO) {
         if (!url.startsWith("http://") && !url.startsWith("https://")) return@withContext err("Nur http(s)-Adressen.")
         val voice = VoiceService.instance
+        announcing?.let { quiet(it) }
         val p = MediaPlayer()
+        announcing = p
         runCatching {
             p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
             p.setDataSource(url); p.prepare()
@@ -252,11 +254,13 @@ class Actions(private val ctx: Context) {
             voice?.engine?.ownVoice = true
             voice?.speech?.duck(true)
             stream?.setVolume(0.2f, 0.2f)
-            p.setOnCompletionListener { it.release(); stream?.setVolume(1f, 1f); voice?.speech?.duck(false); voice?.engine?.ownVoice = false }
-            p.setOnErrorListener { m, _, _ -> m.release(); stream?.setVolume(1f, 1f); voice?.speech?.duck(false); voice?.engine?.ownVoice = false; true }
+            p.setOnCompletionListener { quiet(it) }
+            p.setOnErrorListener { m, _, _ -> quiet(m); true }
             p.start()
+            // Whatever happens, the microphone listens again afterwards.
+            Hub.scope.launch { delay(p.duration.coerceIn(1000, 120_000) + 3000L); if (announcing === p) quiet(p) }
             ok("seconds" to p.duration / 1000)
-        }.getOrElse { p.release(); voice?.speech?.duck(false); voice?.engine?.ownVoice = false; err("Wiedergabe: ${it.message}") }
+        }.getOrElse { quiet(p); err("Wiedergabe: ${it.message}") }
     }
 
     private suspend fun playUrl(url: String, title: String): JSONObject = withContext(Dispatchers.IO) {
@@ -274,7 +278,16 @@ class Actions(private val ctx: Context) {
         }.getOrElse { playStop(); err("Wiedergabe: ${it.message}") }
     }
 
-    private fun playStop() { val s = stream; stream = null; runCatching { s?.stop() }; s?.release() }
+    @Volatile private var announcing: MediaPlayer? = null
+
+    private fun quiet(p: MediaPlayer) {
+        if (announcing === p) announcing = null
+        runCatching { p.stop() }; runCatching { p.release() }
+        stream?.setVolume(1f, 1f)
+        VoiceService.instance?.let { it.speech.duck(false); it.engine?.ownVoice = false }
+    }
+
+    private fun playStop() { announcing?.let { quiet(it) }; val s = stream; stream = null; runCatching { s?.stop() }; s?.release() }
 
     // ---- apps ----
 

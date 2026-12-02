@@ -190,6 +190,7 @@ class HomeDisplayAdapter(BasePlatformAdapter):
                         f.set_result({"error": "device disconnected"})
                 if self._devices.get(dev.info["id"]) is dev:
                     del self._devices[dev.info["id"]]
+                    self.controls.closed(dev.info["id"])  # no drawing is left to watch for
 
     async def _authenticate(self, ws) -> dict | None:
         nonce = secrets.token_urlsafe(32)

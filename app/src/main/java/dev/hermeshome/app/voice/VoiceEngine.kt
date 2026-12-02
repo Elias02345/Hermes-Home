@@ -212,11 +212,17 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     private var silence = 0f
     private var elapsed = 0f
     private var partial = ""
-    private var earlySpeaker: Speaker? = null
+    @Volatile private var earlySpeaker: Speaker? = null
     private var earlyDone = false
     @Volatile private var cooldown = 0
 
     private fun handle(x: FloatArray) {
+        if (wantRecord) {
+            wantRecord = false
+            if (mode == Mode.CAPTURE) { val f = kind == Kind.FOLLOW; end(); cb.onNothing(f) }
+            wakeSession?.release(); wakeSession = null; maybe = null
+            mode = Mode.RECORD
+        }
         if (mode != Mode.RECORD) {
             ring.addLast(x); while (ring.size > 38) ring.removeFirst() // 3 s
         }
@@ -250,6 +256,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
 
         // What this device learned about its wake words. The sound proposes, pause and text decide.
         if (ready && !ownVoice && personal(w)) return
+        if (ownVoice) maybe = null
 
         // Second path: recognized text. Catches German pronunciation and custom phrases.
         val l = live
@@ -281,7 +288,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     }
 
     /** Spellings learned in training, for the text path. */
-    fun teach() { Wake.learned = Wake.words().associateWith { n -> trainer.word(n).spellings.filter { it.value >= 2 }.keys.map { Wake.norm(it) }.toSet() } }
+    fun teach() { Wake.learned = Wake.words().associate { n -> n.substringAfterLast(' ') to trainer.word(n).spellings.filter { it.value >= 2 }.keys.map { Wake.norm(it) }.toSet() } }
 
     /** What the small recognizer writes for a recording. */
     fun hear(sound: FloatArray): String {
@@ -302,6 +309,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
     }
 
     private var loudest = 0f
+    @Volatile private var captures = 0
     private var lastLoud = 0f
     private var above = ""
     private var aboveFrames = 0
@@ -320,7 +328,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         for (name in wakeNames()) {
             val t = trainer.net(name) ?: continue
             val v = x ?: FloatArray(WakeNet.SIZE).also { a -> for (f in 0 until WakeTrainer.FRAMES) System.arraycopy(e[e.size - WakeTrainer.FRAMES + f], 0, a, f * WakeTrainer.EMB, WakeTrainer.EMB) }.also { x = it }
-            val s = t.net!!.score(v)
+            val s = t.net.score(v)
             if (s < t.threshold) { if (above == name) aboveFrames = 0; continue }
             if (above != name) { above = name; aboveFrames = 0 }
             aboveFrames++
@@ -332,14 +340,14 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         // The sound knows the word before it is over; the text needs its end.
         if (m.since < 8) { maybe = Maybe(m.name, m.score, m.since + 1); return false }
         maybe = null
-        val t = trainer.word(m.name)
+        val own0 = trainer.net(m.name)?.own ?: 0
         val pause = calmBefore(m.since + 2)
         val text = secondLook()
         val said = text.split(' ').any { Wake.sounds(it, m.name.substringAfterLast(' ')) }
         // A name in the middle of a sentence is talked about, not called: before it there has to be a pause, a full stop or a greeting.
         val called = Wake.after(text, listOf(m.name), Prefs.wakeBare, pause) != null
         // The text does not know every way to say a word; then something similar, or silence of the recognizer, is enough for a sure sound.
-        val own = pause && (m.score > 0.9f && Wake.resembles(text, m.name) || m.score > 0.97f && text.isBlank() && t.count('u') + t.count('a') * 4 >= 200)
+        val own = pause && (m.score > 0.9f && Wake.resembles(text, m.name) || m.score > 0.97f && text.isBlank() && own0 >= 200)
         val ok = called || (Prefs.wakeBare || ' ' in m.name) && (said && pause || own)
         if (ok) {
             Hub.note("Wake-Word gelernt: ${m.name} ${"%.2f".format(m.score)}")
@@ -400,6 +408,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         if (!fromText) wakeMid = false
         session = running ?: l.session()
         remote?.cancel(); remote = VoiceServer.stt(); remoteShown = ""
+        captures++
         loudest = 0f; clip.clear(); spoke = false; silence = 0f; elapsed = 0f; partial = ""; earlySpeaker = null; earlyDone = false; cancelled = false
         // The wake word itself helps to recognize the voice; the command may start right after it.
         preroll = if (k == Kind.WAKE && !fromText) ring.takeLast(16).flatMap { it.asIterable() }.toFloatArray() else FloatArray(0)
@@ -407,6 +416,7 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         else ring.toList().takeLast(if (k == Kind.FOLLOW) 4 else 3).forEach { clip.add(it); session!!.feed(gain.same(it)) }
         remote?.let { r -> clip.forEach { r.feed(it) } }
         mode = Mode.CAPTURE
+        maybe = null; above = ""; aboveFrames = 0
         if (k == Kind.WAKE) settle(wokeBy)
         wokeWith = if (k == Kind.WAKE) wake?.recent().orEmpty() else emptyList()
         if (k != Kind.WAKE) wokeBy = ""
@@ -447,7 +457,8 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
         if (spoke && !earlyDone && elapsed > 1.4f && canEmbed()) {
             earlyDone = true
             val a = preroll + clip.flatMap { it.asIterable() }.toFloatArray()
-            worker.execute { runCatching { earlySpeaker = identify(a) ; if (mode == Mode.CAPTURE) cb.onPartial(command(remoteShown.ifEmpty { partial }), earlySpeaker) } }
+            val token = ++captures
+            worker.execute { runCatching { val sp = identify(a); if (token == captures && mode == Mode.CAPTURE) { earlySpeaker = sp; cb.onPartial(command(remoteShown.ifEmpty { partial }), sp) } } }
         }
         val idleLimit = if (kind == Kind.FOLLOW) Prefs.followUpSec.toFloat() else 5f
         val endLimit = Prefs.endSilenceMs / 1000f
@@ -537,8 +548,9 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
 
     @Volatile private var recorder: ((FloatArray) -> Unit)? = null
 
-    fun record(onFrame: (FloatArray) -> Unit) { recorder = onFrame; mode = Mode.RECORD }
-    fun stopRecord() { recorder = null; mode = Mode.WAIT; cooldown = 12 }
+    @Volatile private var wantRecord = false
+    fun record(onFrame: (FloatArray) -> Unit) { recorder = onFrame; wantRecord = true; request = null }
+    fun stopRecord() { wantRecord = false; recorder = null; mode = Mode.WAIT; cooldown = 12 }
 
     companion object {
         /** Above this the sound model alone is trusted. */

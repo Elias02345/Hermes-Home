@@ -11,6 +11,7 @@ import android.provider.MediaStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
@@ -22,13 +23,16 @@ import org.json.JSONObject
  */
 class MediaApps(private val ctx: Context) {
     private var browser: MediaBrowser? = null
+    private val one = kotlinx.coroutines.sync.Mutex()
     private var owner = ""
 
     private fun service(pkg: String): ComponentName? = ctx.packageManager.queryIntentServices(Intent("android.media.browse.MediaBrowserService").setPackage(pkg), 0)
         .firstOrNull()?.serviceInfo?.let { ComponentName(it.packageName, it.name) }
 
     /** Connected browser of an app; wakes it without showing it. */
-    private suspend fun connect(pkg: String): MediaBrowser? = withContext(Dispatchers.Main) {
+    private suspend fun connect(pkg: String): MediaBrowser? = one.withLock { open(pkg) }
+
+    private suspend fun open(pkg: String): MediaBrowser? = withContext(Dispatchers.Main) {
         browser?.let { if (owner == pkg && it.isConnected) return@withContext it else runCatching { it.disconnect() } }
         browser = null
         val s = service(pkg) ?: return@withContext null

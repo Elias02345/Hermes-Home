@@ -4,7 +4,9 @@ import dev.hermeshome.app.core.Hub
 import dev.hermeshome.app.core.Lang
 import dev.hermeshome.app.core.Prefs
 import dev.hermeshome.app.core.Vault
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
@@ -139,6 +141,8 @@ object WakeLearn {
 class WakeTrainer(private val dir: File, private val models: Models) {
     /** u = recorded by the user, a = heard in daily use, t = synthetic voice, n = wrong alarm */
     class Sample(val kind: Char, val x: ByteArray)
+
+    /** Everything about one word. Change it only while holding the trainer's lock. */
     class Word(val name: String) {
         val samples = ArrayList<Sample>()
         /** How the recognizer spells the word when the people here say it. */
@@ -150,8 +154,16 @@ class WakeTrainer(private val dir: File, private val models: Models) {
         var trained = 0L
         /** Samples that came since the last training. */
         var fresh = 0
-        fun count(k: Char) = samples.count { it.kind == k }
+        /** Removed by the user; nothing is written back. */
+        var gone = false
+        /** Counts by kind, readable from any thread. */
+        @Volatile var counts: Map<Char, Int> = emptyMap(); private set
+        fun count(k: Char) = counts[k] ?: 0
+        fun recount() { counts = samples.groupingBy { it.kind }.eachCount() }
     }
+
+    /** What the microphone thread needs, without waiting for anybody. */
+    class Ready(val net: WakeNet, val threshold: Float, val own: Int)
 
     data class State(val word: String = "", val step: String = "", val progress: Float = 0f)
     val state = MutableStateFlow(State())
@@ -159,17 +171,27 @@ class WakeTrainer(private val dir: File, private val models: Models) {
     val version = MutableStateFlow(0)
 
     private val words = HashMap<String, Word>()
+    @Volatile private var ready: Map<String, Ready> = emptyMap()
     private val ambient = ArrayList<ByteArray>()
     private val rnd = Random()
-    private var lastSave = 0L
+    @Volatile private var lastSave = 0L
+    private val dirty = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     private val negatives: ByteArray by lazy { runCatching { File(models.wakeDir, "negatives.bin").readBytes() }.getOrDefault(ByteArray(0)) }
     private val negStarts: IntArray by lazy { generic() }
 
     init { dir.mkdirs() }
 
-    @Synchronized fun word(name: String): Word = words.getOrPut(name) { load(name) }
-    fun net(name: String): Word? = word(name).takeIf { it.net != null }
+    /** Loads on first use; call it off the main thread the first time. */
+    @Synchronized fun word(name: String): Word = words.getOrPut(name) { load(name).also { publish(it) } }
+
+    /** For the microphone thread: never blocks. */
+    fun net(name: String): Ready? = ready[name]
+
+    private fun publish(w: Word) {
+        val n = w.net
+        ready = if (n == null || w.gone) ready - w.name else ready + (w.name to Ready(n, w.threshold, w.count('u') + w.count('a') * 4))
+    }
 
     // ---- features ----
 
@@ -197,26 +219,30 @@ class WakeTrainer(private val dir: File, private val models: Models) {
         return out
     }
 
-    /** One spoken word: cut out, put into several rooms, distances and noises, and all windows around its end kept. */
-    private fun learn(w: Word, kind: Char, sound: FloatArray, copies: Int, ww: WakeWord) {
-        val cut = trim(sound) ?: return
+    /** One spoken word: cut out, put into several rooms, distances and noises, and all windows around its end. No lock needed. */
+    private fun windows(sound: FloatArray, copies: Int, ww: WakeWord): List<ByteArray> {
+        val cut = trim(sound) ?: return emptyList()
+        val r = Random(rnd.nextLong())
+        val out = ArrayList<ByteArray>()
         for (k in 0 until copies) {
-            val lead = RATE * 3 / 2 + rnd.nextInt(RATE / 2)
+            val lead = RATE * 3 / 2 + r.nextInt(RATE / 2)
             val y = FloatArray(lead + cut.size + RATE * 3 / 4)
             System.arraycopy(cut, 0, y, lead, cut.size)
             val end = (lead + cut.size) / WakeWord.FRAME
-            val s = if (k == 0) y else Rooms.vary(y, lead, cut.size, k, rnd)
-            val e = features(s, ww)
-            for (d in 0..4) window(e, end + 1 + d)?.let { w.samples.add(Sample(kind, it)); w.fresh++ }
+            val e = features(if (k == 0) y else Rooms.vary(y, lead, cut.size, k, r), ww)
+            for (d in 0..4) window(e, end + 1 + d)?.let(out::add)
         }
-        limit(w)
+        return out
     }
 
-    private fun limit(w: Word) {
+    /** Must hold the lock. */
+    private fun add(w: Word, kind: Char, list: List<ByteArray>, weight: Int = 1) {
+        for (x in list) { w.samples.add(Sample(kind, x)); w.fresh += weight }
         for ((k, most) in listOf('u' to 4000, 'a' to 1500, 't' to 2500, 'n' to 800)) {
             val own = w.samples.filter { it.kind == k }
             if (own.size > most) w.samples.removeAll(own.take(own.size - most).toSet())
         }
+        w.recount()
     }
 
     // ---- sources ----
@@ -225,7 +251,11 @@ class WakeTrainer(private val dir: File, private val models: Models) {
     fun record(name: String, sound: FloatArray, heard: String): Boolean {
         if (trim(sound) == null) return false
         val ww = WakeWord(models.wakeDir)
-        try { synchronized(this) { val w = word(name); learn(w, 'u', sound, 8, ww); spell(w, heard); save(w) } } finally { ww.close() }
+        val got = try { windows(sound, 8, ww) } finally { ww.close() }
+        if (got.isEmpty()) return false
+        val w = word(name)
+        synchronized(this) { add(w, 'u', got); spell(w, heard) }
+        save(w)
         version.value++
         return true
     }
@@ -240,33 +270,35 @@ class WakeTrainer(private val dir: File, private val models: Models) {
     }
 
     /** Daily use: the features of the last seconds when somebody woke the device and then really said something. */
-    @Synchronized fun confirmed(name: String, recent: List<FloatArray>) {
+    fun confirmed(name: String, recent: List<FloatArray>) {
         if (!Prefs.wakeLearn) return
-        val w = word(name)
-        val n = w.net ?: return
+        val n = net(name)?.net ?: return
         // Where exactly the word ended is what the present network says; it has to be reasonably sure.
-        val ends = (FRAMES..recent.size).map { it to n.score(unpackWindow(recent, it)) }
-        val best = ends.maxByOrNull { it.second } ?: return
+        val best = (FRAMES..recent.size).map { it to n.score(unpackWindow(recent, it)) }.maxByOrNull { it.second } ?: return
         if (best.second < 0.35f) return
-        for (d in -1..1) window(recent, best.first + d)?.let { w.samples.add(Sample('a', it)); w.fresh++ }
-        limit(w); saveSoon(w)
+        val got = (-1..1).mapNotNull { window(recent, best.first + it) }
+        val w = word(name)
+        synchronized(this) { add(w, 'a', got) }
+        saveSoon(w)
     }
 
     /** It woke up for nothing. */
-    @Synchronized fun wrong(name: String, recent: List<FloatArray>) {
+    fun wrong(name: String, recent: List<FloatArray>) {
         if (!Prefs.wakeLearn) return
+        val n = net(name)?.net ?: return
+        val got = (FRAMES..recent.size).map { it to n.score(unpackWindow(recent, it)) }.filter { it.second > 0.3f }.sortedByDescending { it.second }.take(4)
+            .mapNotNull { window(recent, it.first) }
+        if (got.isEmpty()) return
         val w = word(name)
-        val n = w.net ?: return
-        (FRAMES..recent.size).map { it to n.score(unpackWindow(recent, it)) }.filter { it.second > 0.3f }.sortedByDescending { it.second }.take(4)
-            .forEach { (end, _) -> window(recent, end)?.let { w.samples.add(Sample('n', it)); w.fresh += 2 } }
-        limit(w); saveSoon(w)
+        synchronized(this) { add(w, 'n', got, 2) }
+        saveSoon(w)
     }
 
-    /** Now and then a window of the room in which nobody meant us. */
-    @Synchronized fun room(recent: List<FloatArray>) {
+    /** Now and then a window of the room in which nobody meant us. Quick: the microphone thread calls it. */
+    fun room(recent: List<FloatArray>) {
         if (!Prefs.wakeLearn || recent.size < FRAMES) return
         val x = window(recent, recent.size) ?: return
-        if (ambient.size < MOST_ROOM) ambient.add(x) else ambient[rnd.nextInt(ambient.size)] = x
+        synchronized(ambient) { if (ambient.size < MOST_ROOM) ambient.add(x) else ambient[rnd.nextInt(ambient.size)] = x }
     }
 
     private fun unpackWindow(e: List<FloatArray>, end: Int): FloatArray {
@@ -294,11 +326,11 @@ class WakeTrainer(private val dir: File, private val models: Models) {
             val train = ArrayList<ByteArray>()
             for (s in pos) if (s !in testSet) { train.add(s.x); if (s.kind != 't') { train.add(s.x); train.add(s.x) } }
             val wrong = all.filter { it.kind == 'n' }.map { it.x }
-            val extra = synchronized(this) { ambient.toList() } + wrong + wrong + wrong
+            val extra = synchronized(ambient) { ambient.toList() } + wrong + wrong + wrong
             val held = IntArray(negStarts.size / 6) { negStarts[negStarts.size - negStarts.size / 6 + it] }
             val rows = Negatives(negatives, negStarts.copyOf(negStarts.size - held.size), extra)
             state.value = State(name, "Lernt", 0f)
-            val net = WakeLearn.fit(Packed(train), rows, stop = stop) { state.value = State(name, "Lernt", it) } ?: return false
+            val net = WakeLearn.fit(Packed(train), rows, stop = { stop() || w.gone }) { state.value = State(name, "Lernt", it) } ?: return false
             // The threshold that keeps strangers' speech quiet, and what then is still heard.
             val buf = FloatArray(WakeNet.SIZE)
             val heldRows = Negatives(negatives, held, emptyList())
@@ -310,9 +342,11 @@ class WakeTrainer(private val dir: File, private val models: Models) {
             val groups = test.chunked(5)
             val heard = groups.count { g -> g.any { s -> unpack(s.x, buf); net.score(buf) > th } }
             synchronized(this) {
+                if (w.gone) return false
                 w.net = net; w.threshold = th; w.falsePerHour = alarms(th); w.recall = heard.toFloat() / max(1, groups.size); w.trained = System.currentTimeMillis(); w.fresh = 0
-                save(w)
+                publish(w)
             }
+            save(w)
             Hub.note("Aktivierungswort $name: ${pos.size} Proben, ${"%.0f".format(w.recall * 100)} % erkannt, ${"%.0f".format((System.currentTimeMillis() - t0) / 1000f)} s")
             return true
         } catch (e: Throwable) {
@@ -325,22 +359,29 @@ class WakeTrainer(private val dir: File, private val models: Models) {
         val shown = w.name.split(' ').joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
         val langs = listOf(Lang.code, if (Lang.code == "en") "de" else "en")
         val ww = WakeWord(models.wakeDir)
+        state.value = State(w.name, "Übt mit künstlichen Stimmen", 0f)
         try {
             var done = 0
             val jobs = ArrayList<Triple<String, Int, String>>()
             for (v in 0..9) { jobs.add(Triple("$shown.", v, langs[0])); jobs.add(Triple("$shown!", v, langs[0])); jobs.add(Triple("Hey $shown.", v, langs[0])); if (v % 2 == 0) jobs.add(Triple("$shown.", v, langs[1])) }
             for ((text, v, lang) in jobs.shuffled(rnd)) {
-                if (stop()) return
+                if (stop() || w.gone) return
                 val speed = floatArrayOf(0.85f, 1f, 1.15f)[done % 3]
-                say(text, v, speed, lang)?.let { s -> synchronized(this) { learn(w, 't', s, 4, ww) } }
+                say(text, v, speed, lang)?.let { s -> val got = windows(s, 4, ww); synchronized(this) { add(w, 't', got) } }
                 done++
                 state.value = State(w.name, "Übt mit künstlichen Stimmen", done.toFloat() / jobs.size)
             }
-            synchronized(this) { save(w) }
+            save(w)
         } finally { ww.close() }
     }
 
-    @Synchronized fun forget(name: String) { words.remove(name); file(name).delete(); version.value++ }
+    /** Ends a training of this word, too: it notices and keeps nothing. */
+    @Synchronized fun forget(name: String) {
+        words.remove(name)?.gone = true
+        ready = ready - name
+        file(name).delete()
+        version.value++
+    }
 
     // ---- negatives ----
 
@@ -372,20 +413,33 @@ class WakeTrainer(private val dir: File, private val models: Models) {
     // ---- storage ----
 
     private fun file(name: String) = File(dir, name.replace(Regex("[^a-z0-9äöüß]+"), "-") + ".bin")
-    private fun saveSoon(w: Word) { if (System.currentTimeMillis() - lastSave > 60_000) save(w) }
 
+    /** Daily use writes at most once a minute; what came in between follows later. */
+    private fun saveSoon(w: Word) {
+        if (System.currentTimeMillis() - lastSave > 60_000) { save(w); return }
+        if (dirty.add(w.name)) Hub.scope.launch(kotlinx.coroutines.Dispatchers.IO) { delay(60_000); if (dirty.remove(w.name)) save(w) }
+    }
+
+    /** Copies under the lock, writes outside of it. */
     private fun save(w: Word) {
         lastSave = System.currentTimeMillis()
         runCatching {
             val bytes = ByteArrayOutputStream()
-            DataOutputStream(bytes).use { d ->
-                d.writeInt(1); d.writeUTF(w.name); d.writeFloat(w.threshold); d.writeFloat(w.recall); d.writeFloat(w.falsePerHour); d.writeLong(w.trained); d.writeInt(w.fresh)
-                d.writeInt(w.spellings.size); w.spellings.forEach { (k, v) -> d.writeUTF(k); d.writeInt(v) }
-                d.writeBoolean(w.net != null); w.net?.write(d)
-                d.writeInt(w.samples.size); w.samples.forEach { d.writeByte(it.kind.code); d.write(it.x) }
+            synchronized(this) {
+                if (w.gone) return
+                DataOutputStream(bytes).use { d ->
+                    d.writeInt(1); d.writeUTF(w.name); d.writeFloat(w.threshold); d.writeFloat(w.recall); d.writeFloat(w.falsePerHour); d.writeLong(w.trained); d.writeInt(w.fresh)
+                    d.writeInt(w.spellings.size); w.spellings.forEach { (k, v) -> d.writeUTF(k); d.writeInt(v) }
+                    d.writeBoolean(w.net != null); w.net?.write(d)
+                    d.writeInt(w.samples.size); w.samples.forEach { d.writeByte(it.kind.code); d.write(it.x) }
+                }
             }
-            val f = file(w.name); val tmp = File(f.path + ".tmp")
-            tmp.writeBytes(Vault.sealBytes(bytes.toByteArray())); tmp.renameTo(f)
+            val sealed = Vault.sealBytes(bytes.toByteArray())
+            synchronized(file(w.name).path.intern()) {
+                if (w.gone) return
+                val f = file(w.name); val tmp = File(f.path + ".tmp")
+                tmp.writeBytes(sealed); tmp.renameTo(f)
+            }
         }.onFailure { Hub.note("Training speichern: $it") }
     }
 
@@ -400,7 +454,14 @@ class WakeTrainer(private val dir: File, private val models: Models) {
                 if (d.readBoolean()) w.net = WakeNet.read(d)
                 repeat(d.readInt()) { val k = d.readByte().toInt().toChar(); w.samples.add(Sample(k, ByteArray(WakeNet.SIZE).also { x -> d.readFully(x) })) }
             }
-        }.onFailure { Hub.note("Training laden: $it"); return Word(name) }
+        }.onFailure {
+            // Never overwrite what could not be read; it may be readable again later (key store, memory).
+            val aside = File(f.path + ".unreadable-" + System.currentTimeMillis())
+            f.renameTo(aside)
+            Hub.note("Training $name nicht lesbar, beiseitegelegt: $it")
+            return Word(name).also { x -> x.recount() }
+        }
+        w.recount()
         return w
     }
 

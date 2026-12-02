@@ -6,6 +6,8 @@
 - **Voices learn more:** up to 60 samples per person from more and overlapping pieces and the same voice from across the room, "learn more" adds instead of replacing, and very certain recognitions in daily use add what is new (at most twelve a day). Each person gets a threshold that fits their voice
 - Learning runs when nobody uses the display, at low priority, never when the battery is hot. Only sound features are kept, encrypted on the phone; recordings are thrown away at once. Both can be switched off
 - The web UI shows which wake words a display has learned
+- First start of the app asks (optionally) for the wake word recordings, too
+- Hardening from a review: learning never blocks the microphone; unreadable voices or training data are put aside instead of being overwritten; drawings cannot steer a control to another target and treat covers whose state is unknown as doors; announcements from Home Assistant cannot leave the microphone deaf; updating keeps the host network setting and the secret the container made itself, and backs up a stopped database
 - Recognition: quieter voices and television further away count less when deciding where a sentence ends; follow-ups are only taken from someone about as loud as the speaker before
 
 ## 0.5.0 – 2026-12-01

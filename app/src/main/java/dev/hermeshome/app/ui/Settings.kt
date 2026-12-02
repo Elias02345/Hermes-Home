@@ -37,6 +37,7 @@ import android.net.ConnectivityManager
 import dev.hermeshome.app.voice.People
 import dev.hermeshome.app.voice.RATE
 import dev.hermeshome.app.voice.Rooms
+import dev.hermeshome.app.voice.WakeTrainer
 import dev.hermeshome.app.voice.Speech
 import dev.hermeshome.app.voice.VoiceEngine
 import dev.hermeshome.app.voice.VoiceService
@@ -302,12 +303,13 @@ fun WakeTrainBlock() {
             Pill("Beenden", { word = "" })
         }
     } else (p.wakeWords.split(',').map { it.trim() }.filter { it.isNotEmpty() }).forEach { w ->
-        val x = remember(ver, w) { trainer.word(w) }
+        // The first look reads an encrypted file; not on the main thread.
+        val x = produceState<WakeTrainer.Word?>(null, ver, w) { value = withContext(Dispatchers.IO) { trainer.word(w) } }.value ?: return@forEach
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 T(w.replaceFirstChar(Char::uppercase), 17.sp, C.text, FontWeight.SemiBold)
                 T(if (st.word == w) tr(st.step) + "  ${(st.progress * 100).toInt()} %"
-                  else if (x.samples.isEmpty()) tr("noch nicht trainiert")
+                  else if (x.counts.isEmpty()) tr("noch nicht trainiert")
                   else tr("{0} Proben von dir, {1} aus dem Alltag, {2} künstlich", x.count('u') / 40, x.count('a') / 3, x.count('t') / 20) + if (x.net != null) "  ·  " + tr("{0} % erkannt", (x.recall * 100).toInt()) else "", 13.sp, if (st.word == w) C.blue else C.dim)
             }
             if (st.word != w) {
@@ -335,7 +337,7 @@ fun WakeTrainBlock() {
                         if (!stopped || n >= 5) VoiceService.instance?.train(w)
                     }
                 }, primary = x.count('u') < 400)
-                if (x.samples.isNotEmpty()) { Spacer(Modifier.width(8.dp)); Pill("Lernen", { VoiceService.instance?.train(w) }); Spacer(Modifier.width(8.dp)); IconButton("x", { trainer.forget(w) }, 38.dp, C.dim) }
+                if (x.counts.isNotEmpty()) { Spacer(Modifier.width(8.dp)); Pill("Lernen", { VoiceService.instance?.train(w) }); Spacer(Modifier.width(8.dp)); IconButton("x", { trainer.forget(w) }, 38.dp, C.dim) }
             }
         }
     }
@@ -391,7 +393,7 @@ fun Setup(link: Pair<String, String>?, onDone: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
     val c = LocalContext.current
     val app = ctxApp
-    val titles = listOf("Willkommen", "Hermes", "Sprachmodelle", "Home Assistant", "Stimmen")
+    val titles = listOf("Willkommen", "Hermes", "Sprachmodelle", "Home Assistant", "Stimmen", "Aktivierungswort")
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.weight(1f).widthIn(max = 640.dp).verticalScroll(rememberScrollState())) {
             Spacer(Modifier.height(18.dp))
@@ -402,7 +404,8 @@ fun Setup(link: Pair<String, String>?, onDone: () -> Unit) {
                 2 -> { T(if (VoiceServer.state.collectAsState().value == Link.ONLINE) "Der Sprachserver übernimmt Erkennung und Stimme. Hier reicht das kleine Modell für das Wake-Word; die übrigen sind der Ersatz, falls er ausfällt." else "Alles läuft auf dem Gerät. Die Modelle werden einmal geladen und geprüft.", 17.sp, C.dim); Spacer(Modifier.height(16.dp)); Group("Modelle") { ModelsBlock() } }
                 1 -> Group("Kopplung") { HermesBlock(link) }
                 3 -> Group("Optional") { HomeAssistantBlock() }
-                else -> Group("Wer wohnt hier?") { PeopleBlock() }
+                4 -> Group("Wer wohnt hier?") { PeopleBlock() }
+                else -> { T("Optional: Sprich dein Aktivierungswort ein paar Mal, dann hört das Gerät dich auch leise und von weiter weg. Ohne Aufnahmen lernt es nachts mit künstlichen Stimmen.", 17.sp, C.dim); Spacer(Modifier.height(16.dp)); Group("Aktivierungswort") { WakeTrainBlock() } }
             }
         }
         Row(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

@@ -116,7 +116,7 @@ class VoiceService : Service() {
     private fun learnOne() {
         val e = engine ?: return
         if (!Prefs.wakeLearn || !e.ready) return
-        val due = Wake.words().map { e.trainer.word(it) }.firstOrNull { it.net == null && it.samples.isNotEmpty() || it.fresh >= 120 } ?: Wake.words().map { e.trainer.word(it) }.firstOrNull { it.net == null && (speech.synth != null || VoiceServer.online()) } ?: return
+        val due = Wake.words().map { e.trainer.word(it) }.firstOrNull { it.net == null && it.counts.isNotEmpty() || it.fresh >= 120 } ?: Wake.words().map { e.trainer.word(it) }.firstOrNull { it.net == null && (speech.synth != null || VoiceServer.online()) } ?: return
         train(due.name) { !restful() }
     }
 

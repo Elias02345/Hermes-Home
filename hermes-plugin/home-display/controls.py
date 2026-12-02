@@ -24,6 +24,8 @@ NO_COVERS = frozenset({"door", "garage", "gate"})
 DEVICE = frozenset({"volume_set", "brightness_set", "media_play", "media_pause", "media_next", "media_previous", "media_search", "play_url", "play_stop", "timer_set",
                     "timer_cancel", "torch_set", "screen_clear", "home", "app_open"})
 MAX, POLL, LIFE = 40, 3, 7200
+# What a page must never choose: the agent declared one entity.
+TARGETS = frozenset({"entity_id", "device_id", "area_id", "label_id", "floor_id"})
 _ENTITY = re.compile(r"^[a-z0-9_]+\.[a-z0-9_]+$")
 
 
@@ -48,9 +50,11 @@ def _clean(name: str, c: dict) -> dict:
     else:
         raise ValueError(f"control {name}: needs ha, device or ask")
     if c.get("field"):
+        if str(c["field"]) in TARGETS:
+            raise ValueError(f"control {name}: the field may not choose what is switched")
         out["field"] = str(c["field"])[:40]
     if isinstance(c.get("data"), dict):
-        out["data"] = {str(k)[:40]: v for k, v in c["data"].items() if k not in ("entity_id", "device_id", "area_id", "label_id", "floor_id")}
+        out["data"] = {str(k)[:40]: v for k, v in c["data"].items() if k not in TARGETS}
     for k in ("min", "max"):
         if isinstance(c.get(k), (int, float)) and not isinstance(c.get(k), bool):
             out[k] = c[k]
@@ -132,7 +136,8 @@ class Controls:
             return {"ok": True}
         if c["entity"].startswith("cover."):
             s = await self._ha("GET", f"states/{c['entity']}")
-            if s.get("attributes", {}).get("device_class") in NO_COVERS:
+            # Unknown counts as a door.
+            if "error" in s or s.get("attributes", {}).get("device_class") in NO_COVERS:
                 return {"error": "Doors, garages and gates are not controlled by a drawing."}
         service = c["ha"]
         if service.endswith("/toggle") and isinstance(value, bool):
