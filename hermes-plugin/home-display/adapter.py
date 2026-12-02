@@ -298,7 +298,17 @@ class HomeDisplayAdapter(BasePlatformAdapter):
                                    chat_type="dm", user_id=user, user_name=name)
         if link and not control:
             await sessions.follow(self, source, link)
-        hint = f"Speaker: {name} (recognition: {level}). Room: {dev.info['room'] or 'unknown'}. This message was spoken to a voice display."
+        who = str(sp.get("name") or "")[:60]
+        score = f", {float(sp['score']):.2f}" if isinstance(sp.get("score"), (int, float)) and sp["score"] > 0 else ""
+        if sure:
+            hint = (f"Speaker: {name} (recognized by voice{score}). Use what you know about {name}: their memories, "
+                    f"preferences and earlier conversations. Remember new facts about them under their name, e.g. \"{name}: likes tea\", "
+                    f"so they are not mixed up with other people of the house.")
+        elif level == "likely":
+            hint = f"Speaker: probably {who} (recognition: likely)."
+        else:
+            hint = "Speaker: unknown voice (a guest or not learned yet)."
+        hint += f" Room: {dev.info['room'] or 'unknown'}. This message was spoken to a voice display."
         hint += _screen(dev.caps)
         if msg.get("lang"):
             hint += f" Answer in this language: {str(msg['lang'])[:5]}."

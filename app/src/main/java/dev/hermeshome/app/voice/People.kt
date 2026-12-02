@@ -11,6 +11,13 @@ import java.io.File
 
 /** Enrolled voices. Only embeddings are kept, encrypted on the device; recordings are never stored. */
 class People(ctx: Context) {
+    /** Voices of strangers (LibriSpeech, CC-BY-4.0): a voice is only certain when it is clearly closer to the person than to any of them. */
+    private val strangers: Array<FloatArray> = runCatching {
+        val b = java.nio.ByteBuffer.wrap(ctx.assets.open("voice/cohort.bin").use { it.readBytes() }).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        val n = b.int; val d = b.int
+        Array(n) { FloatArray(d) { android.util.Half.toFloat(b.short) } }
+    }.getOrDefault(emptyArray())
+
     /** [prints]: learned on purpose, kept. [auto]: from daily use, renewed. */
     data class Person(val id: String, val name: String, val color: Long, val prints: List<FloatArray>, val auto: List<FloatArray> = emptyList()) {
         val all get() = prints + auto
@@ -78,7 +85,8 @@ class People(ctx: Context) {
     fun identify(e: FloatArray, seconds: Float): Speaker {
         val r = rank(list.value, e)
         val best = r.firstOrNull() ?: return Speaker.GUEST
-        val level = decide(best.second, r.getOrNull(1)?.second ?: 0f, seconds, need(best.first, Prefs.speakerStrict))
+        var level = decide(best.second, r.getOrNull(1)?.second ?: 0f, seconds, need(best.first, Prefs.speakerStrict))
+        if (level == "sure" && best.second - strangerScore(strangers, e) < STRANGER_MARGIN) level = "likely"
         return if (level == "unknown") Speaker.GUEST.copy(score = best.second)
         else Speaker(best.first.id, best.first.name, level, best.second, best.first.color)
     }
@@ -95,6 +103,15 @@ class People(ctx: Context) {
             .map { it to score(it, e) }.sortedByDescending { it.second }
 
         const val MOST = 60
+        /** Measured with 40 real speakers: with it no stranger was taken for somebody, without it one in two hundred. */
+        const val STRANGER_MARGIN = 0.05f
+
+        fun strangerScore(strangers: Array<FloatArray>, e: FloatArray): Float {
+            if (strangers.isEmpty() || strangers[0].size != e.size) return -1f
+            val top = FloatArray(3) { -1f }
+            for (s in strangers) { val c = cosine(s, e); if (c > top[2]) { top[2] = c; top.sort(); top.reverse() } }
+            return top.average().toFloat()
+        }
         const val MOST_AUTO = 60
 
         /** With many samples the closest few count, so different moods and distances may each have their own. */

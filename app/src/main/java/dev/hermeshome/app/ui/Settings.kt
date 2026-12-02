@@ -249,9 +249,9 @@ fun PeopleBlock() {
                         // Drop pieces that do not sound like the rest (noise, other people).
                         val mean = FloatArray(prints[0].size) { i -> prints.sumOf { it[i].toDouble() }.toFloat() / prints.size }
                         val good = prints.sortedByDescending { People.cosine(it, mean) }.take(maxOf(8, prints.size * 4 / 5))
-                        // The same voice from across the room.
+                        // The same voice from across the room and quietly: measured, that is where it was missed.
                         val rnd = java.util.Random()
-                        val far = parts.filterIndexed { i, _ -> i % 3 == 0 }.mapNotNull { engine.embed(Rooms.vary(it, 0, it.size, 4 + rnd.nextInt(8), rnd)) }.filter { People.cosine(it, mean) > 0.4f }
+                        val far = parts.filterIndexed { i, _ -> i % 3 != 2 }.mapNotNull { engine.embed(Rooms.vary(it, 0, it.size, 4 + rnd.nextInt(8), rnd)) }.filter { People.cosine(it, mean) > 0.35f }
                         app.people.enroll(who, good + far)
                         val n = app.people.list.value.firstOrNull { it.name.equals(who, true) }?.all?.size ?: 0
                         tr("{0} ist eingelernt ({1} Proben). Mehr Durchgänge machen es sicherer.", who, n)

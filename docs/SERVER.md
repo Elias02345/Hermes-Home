@@ -6,7 +6,7 @@ The server is always the same container. The scripts only prepare the machine ar
 
 ```bash
 mkdir -p /root/hermes-home/data && cd /root/hermes-home
-B=https://raw.githubusercontent.com/Elias02345/Hermes-Home/v0.6.0/server
+B=https://raw.githubusercontent.com/Elias02345/Hermes-Home/v0.6.1/server
 curl -fsSLO $B/docker-compose.yml && curl -fsSLO $B/docker-compose.gpu.yml && curl -fsSL $B/.env.example -o .env
 docker compose up -d
 ```
@@ -21,7 +21,7 @@ curl -fsSL https://raw.githubusercontent.com/Elias02345/Hermes-Home/main/install
 
 Installs Docker, finds an NVIDIA card, installs the right driver and the container toolkit, creates `/root/hermes-home` with a generated secret, starts now and at every boot, and prints address and setup code. After a fresh driver one restart is needed (`sudo reboot`); until then, and whenever the card does not work, the server runs on the CPU.
 
-- Options: `… | sudo bash -s -- --bind 192.168.1.10 --no-gpu --no-voice --version v0.6.0`
+- Options: `… | sudo bash -s -- --bind 192.168.1.10 --no-gpu --no-voice --version v0.6.1`
 - Update or repair: the same line again. `data/` and `.env` stay; before that a backup of both without models goes to `/root/hermes-home/backup`.
 - State: `sudo /root/hermes-home/doctor.sh`, with `--repair` it also tries to fix.
 - On Ubuntu the driver comes as finished modules signed by Canonical (works with Secure Boot, follows kernel updates). Docker from the snap store cannot use graphics cards and is refused.
@@ -31,7 +31,7 @@ Installs Docker, finds an NVIDIA card, installs the right driver and the contain
 On the Proxmox host, as root:
 
 ```bash
-curl -fsSLO https://raw.githubusercontent.com/Elias02345/Hermes-Home/v0.6.0/proxmox-vm.sh
+curl -fsSLO https://raw.githubusercontent.com/Elias02345/Hermes-Home/v0.6.1/proxmox-vm.sh
 bash proxmox-vm.sh --ssh-key ~/.ssh/id_ed25519.pub --ip 192.168.1.60/24,gw=192.168.1.1
 ```
 
