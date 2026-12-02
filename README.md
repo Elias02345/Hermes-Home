@@ -83,6 +83,6 @@ Without `keystore.properties` the APK is signed with the debug key. Pushes build
 
 ## Built with
 
-sherpa-onnx, LiteRT, OkHttp, Backdrop by Kyant, openWakeWord feature models, aiohttp, segno (Apache-2.0, MIT or BSD), Silero VAD (MIT), the "Hey Hermes" wake word model from Hermes Agent (MIT). The features of speech that teach the wake words what is not meant come from FLEURS (Google, CC-BY-4.0). Downloaded at run time, not part of this repository: Kroko German (CC-BY-SA), Supertonic 3 (OpenRAIL), Parakeet v3 (CC-BY-4.0), 3D-Speaker CAM++.
+sherpa-onnx, LiteRT, OkHttp, Backdrop by Kyant, openWakeWord feature models, aiohttp, segno (Apache-2.0, MIT or BSD), Silero VAD (MIT), the "Hey Hermes" wake word model from Hermes Agent (MIT). The features of speech that teach the wake words what is not meant come from FLEURS (Google, CC-BY-4.0), the strangers' voices from LibriSpeech (CC-BY-4.0). Downloaded at run time, not part of this repository: Kroko German (CC-BY-SA), Supertonic 3 (OpenRAIL), Parakeet v3 (CC-BY-4.0), 3D-Speaker CAM++.
 
 Not affiliated with Nous Research or Home Assistant.

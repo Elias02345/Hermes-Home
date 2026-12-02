@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 – 2026-12-02
+
+- **Hermes knows who speaks**, also when it belongs to one person: name and certainty come with every spoken message, and Hermes is asked to use that person's memories and preferences and to keep new facts under their name
+- **Voices:** a voice is only certain when it is clearly closer to the person than to a set of strangers' voices that comes with the app (LibriSpeech, CC-BY-4.0). Measured with 40 real speakers: no stranger was taken for somebody of the house; before, one in two hundred from across the room. Enrolling adds quiet and distant versions of the reading: from across the room 73 % instead of 52 % certain
+- Measured with 381 recordings of real people saying "Computer" (Picovoice wake-word-benchmark): with noise in the room the learned wake word hears 83 to 88 %, the text alone 35 %
+
 ## 0.6.0 – 2026-12-02
 
 - **Wake words learn on the display:** a small network on the sound features, trained on the phone in one to two minutes from synthetic voices, guided recordings (30 in six situations, each also in computed rooms and noises) and from daily use: calls that led to a command count, calls that led to nothing and rejected television count against. It proposes, a pause before the word and the text recognizer decide. It also learns how the recognizer spells the word for the people here
