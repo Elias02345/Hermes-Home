@@ -241,9 +241,10 @@ class VoiceEngine(private val ctx: Context, private val models: Models, private 
             if (ready) { begin(k); return }
         }
         val y = gain.apply(x)
-        if (cooldown > 0) { cooldown--; wake?.feed(short(y)); return }
+        // The sound models get the sound as it is: they learned all levels, and lifted noise fools the old one.
+        if (cooldown > 0) { cooldown--; wake?.feed(short(x)); return }
         val w = wake ?: return
-        val score = w.feed(short(y))
+        val score = w.feed(short(x))
         if (score >= Prefs.wakeThreshold && ready && "hermes" in wakeNames()) {
             // Television and music fool the sound model now and then (seen on the S9+), so the words have the last say.
             if (score >= SURE || heardName()) { Hub.note("Wake-Word ${"%.2f".format(score)}"); begin(Kind.WAKE); return }
