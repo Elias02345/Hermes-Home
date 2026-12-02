@@ -65,6 +65,7 @@ sleep 15; up
 for _ in $(seq 1 40); do vm "sudo docker inspect -f {{.State.Status}} hermes-home 2>/dev/null" | grep -q running && break; sleep 3; done
 check "starts by itself" 'vm "sudo docker inspect -f {{.State.Status}} hermes-home" | grep -q running'
 check "service is content" 'vm "systemctl is-active hermes-home" | grep -q ^active'
+for _ in $(seq 1 30); do vm "curl -fs http://10.0.2.15:8657/api/me" 2>/dev/null | grep -q version && break; sleep 2; done
 check "web UI answers" 'vm "curl -fs http://10.0.2.15:8657/api/me" | grep -q version'
 check "nouveau stays away" '! vm "lsmod" | grep -q ^nouveau'
 vm "sudo /root/hermes-home/doctor.sh" | tee doctor.log || true
