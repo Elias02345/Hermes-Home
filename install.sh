@@ -165,7 +165,7 @@ server() {
   fi
   # Other entries (host network for tunnels) stay; only the graphics card file comes and goes.
   local files
-  files="$(value COMPOSE_FILE | tr ':' '\n' | grep -v -e '^docker-compose.gpu.yml$' -e '^$' | paste -sd: -)"
+  files="$(value COMPOSE_FILE | tr ':' '\n' | grep -v -e '^docker-compose.gpu.yml$' -e '^$' | paste -sd: - || true)"
   [[ -n "$files" ]] || files=docker-compose.yml
   (( GPU )) && files="$files:docker-compose.gpu.yml"
   if [[ "$files" == docker-compose.yml ]] && [[ -z "$(value COMPOSE_FILE)" ]]; then :; else put COMPOSE_FILE "$files"; fi
