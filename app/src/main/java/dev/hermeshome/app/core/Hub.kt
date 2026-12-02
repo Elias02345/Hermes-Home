@@ -12,7 +12,7 @@ enum class Phase { OFF, LOADING, IDLE, LISTENING, THINKING, SPEAKING }
 
 /** Who is talking. Only `sure` voices get a personal identity on the Hermes side. */
 data class Speaker(val id: String?, val name: String, val level: String, val score: Float = 0f, val color: Long = 0xFF8E8E93) {
-    fun json(): JSONObject = JSONObject().put("level", level).apply { if (id != null) put("id", id).put("name", name) }
+    fun json(): JSONObject = JSONObject().put("level", level).put("score", Math.round(score * 100) / 100.0).apply { if (id != null) put("id", id).put("name", name) }
 
     companion object { val GUEST = Speaker(null, "Gast", "unknown") }
 }
